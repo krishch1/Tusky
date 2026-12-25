@@ -2,6 +2,18 @@
 
 The section matching each tag becomes the GitHub release notes and what Tusky shows before updating, written in plain language.
 
+## 0.1.1
+
+### Fixed
+
+- Auto-hide bar can now be revealed reliably when normal titled, resizable apps (such as Electron/Chromium windows like Antigravity) fill the screen. Fullscreen detection now uses visible DWM frame bounds and no longer misclassifies `WS_CAPTION | WS_THICKFRAME` windows as fullscreen games or videos.
+
+### Better
+
+- Expanded built-in bar presets from 7 to 10 (Tusky Default, Liquid Glass Dock, macOS Top Split, Windows 11 Classic, Catppuccin Mocha, Tokyo Night Dev, Obsidian Minimal, Nordic Frost, Cyberpunk Neon, Rosé Pine Zen).
+- Presets now also configure motion style, speed, dock magnification, and album-cover tinting across Live, Wallpaper, and Solid glass styles.
+- Updated `README.md` wording and refreshed Settings → Bar screenshots.
+
 ## 0.1.0
 
 First standalone release of **Tusky**, a lightweight Windows 11 shell forked from Smooth `0.4.1` with customizable bar zones, split status modules, built-in presets, and safe side-by-side defaults.

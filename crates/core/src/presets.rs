@@ -1,5 +1,5 @@
-//! Built-in static bar and look presets inspired by popular Windows/Linux bar layouts.
-use crate::config::{Config, Edge, Glass, Hide, Island, Theme, Zone};
+//! Built-in static bar and look presets spanning glass styles, motion, layout zones, and palettes.
+use crate::config::{Config, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Theme, Zone};
 use crate::layout::{DEFAULT_EDGE_MARGIN, DEFAULT_ICON_SIZE, DEFAULT_ISLAND_GAP};
 
 #[derive(Clone, Copy, Debug)]
@@ -12,6 +12,7 @@ pub struct Preset {
     pub icon_size: f32,
     pub island_gap: f32,
     pub edge_margin: f32,
+    pub magnify: bool,
     pub split_status: bool,
     pub order: &'static [Island],
     pub zones: &'static [(Island, Zone)],
@@ -19,6 +20,9 @@ pub struct Preset {
     pub glass: Glass,
     pub tint: f32,
     pub accent: &'static str,
+    pub style: MotionStyle,
+    pub speed: MotionSpeed,
+    pub album_colour: bool,
 }
 
 use Island::*;
@@ -34,6 +38,7 @@ pub const ALL: &[Preset] = &[
         icon_size: DEFAULT_ICON_SIZE,
         island_gap: DEFAULT_ISLAND_GAP,
         edge_margin: DEFAULT_EDGE_MARGIN,
+        magnify: true,
         split_status: false,
         order: &[Disk, Memory, Cpu, Status, Pill, Apps, Ai],
         zones: &[],
@@ -41,108 +46,198 @@ pub const ALL: &[Preset] = &[
         glass: Glass::Live,
         tint: 0.62,
         accent: "",
+        style: MotionStyle::Springy,
+        speed: MotionSpeed::Normal,
+        album_colour: true,
     },
     Preset {
-        id: "docklike-glass",
-        name: "DockLike Glass",
-        summary: "Floating dock with clearer blur, larger icons and right status",
+        id: "liquid-glass-dock",
+        name: "Liquid Glass Dock",
+        summary: "Clear frosted floating dock with large icons and snappy bounce",
         edge: Edge::Bottom,
         hide: Hide::Never,
-        icon_size: 32.0,
-        island_gap: 6.0,
+        icon_size: 36.0,
+        island_gap: 8.0,
         edge_margin: 14.0,
+        magnify: true,
         split_status: true,
-        order: &[Pill, Apps, Connection, Volume, Battery, Clock],
-        zones: &[(Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
+        order: &[Pill, Apps, Weather, Connection, Volume, Battery, Clock],
+        zones: &[(Pill, Left), (Weather, Right), (Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
         theme: Theme::Auto,
         glass: Glass::Live,
-        tint: 0.42,
+        tint: 0.30,
         accent: "",
+        style: MotionStyle::Springy,
+        speed: MotionSpeed::Snappy,
+        album_colour: true,
     },
     Preset {
-        id: "windows-classic",
-        name: "Windows Classic",
-        summary: "Apps on the left, pill centered, status pinned right",
-        edge: Edge::Bottom,
-        hide: Hide::Never,
-        icon_size: 26.0,
-        island_gap: 4.0,
-        edge_margin: 2.0,
-        split_status: true,
-        order: &[Apps, Pill, Weather, Connection, Volume, Battery, Clock],
-        zones: &[(Apps, Left), (Weather, Right), (Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
-        theme: Theme::Auto,
-        glass: Glass::Live,
-        tint: 0.72,
-        accent: "#7aa2f7",
-    },
-    Preset {
-        id: "top-split",
-        name: "Top Split",
-        summary: "Waybar and macOS-inspired top bar with a centered clock",
+        id: "macos-top-split",
+        name: "macOS Top Split",
+        summary: "Slim top menu bar with centered clock and crisp calm motion",
         edge: Edge::Top,
         hide: Hide::Never,
-        icon_size: 24.0,
+        icon_size: 22.0,
         island_gap: 6.0,
         edge_margin: 4.0,
+        magnify: false,
         split_status: true,
         order: &[Apps, Pill, Clock, Weather, Connection, Volume, Battery],
         zones: &[(Apps, Left), (Pill, Left), (Weather, Right), (Connection, Right), (Volume, Right), (Battery, Right)],
         theme: Theme::Auto,
         glass: Glass::Live,
-        tint: 0.58,
+        tint: 0.50,
         accent: "",
+        style: MotionStyle::Calm,
+        speed: MotionSpeed::Snappy,
+        album_colour: true,
     },
     Preset {
-        id: "adaptive-islands",
-        name: "Adaptive Islands",
-        summary: "Three grouped islands in a Catppuccin Mocha palette",
+        id: "windows-classic",
+        name: "Windows 11 Classic",
+        summary: "Flush taskbar layout with Fluent blue accent and steady spacing",
         edge: Edge::Bottom,
         hide: Hide::Never,
         icon_size: 26.0,
+        island_gap: 4.0,
+        edge_margin: 0.0,
+        magnify: false,
+        split_status: true,
+        order: &[Apps, Pill, Weather, Connection, Volume, Battery, Clock],
+        zones: &[(Apps, Left), (Weather, Right), (Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
+        theme: Theme::Auto,
+        glass: Glass::Live,
+        tint: 0.78,
+        accent: "#60cdff",
+        style: MotionStyle::Calm,
+        speed: MotionSpeed::Normal,
+        album_colour: false,
+    },
+    Preset {
+        id: "catppuccin-mocha",
+        name: "Catppuccin Mocha",
+        summary: "Three dark island groups with soft mauve accent",
+        edge: Edge::Bottom,
+        hide: Hide::Never,
+        icon_size: 28.0,
         island_gap: 8.0,
         edge_margin: 10.0,
+        magnify: true,
         split_status: true,
         order: &[Cpu, Memory, Pill, Apps, Connection, Volume, Battery, Clock],
         zones: &[(Cpu, Left), (Memory, Left), (Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
         theme: Theme::Dark,
         glass: Glass::Live,
-        tint: 0.68,
+        tint: 0.72,
         accent: "#cba6f7",
+        style: MotionStyle::Springy,
+        speed: MotionSpeed::Normal,
+        album_colour: false,
     },
     Preset {
-        id: "dev-telemetry",
-        name: "Developer Telemetry",
-        summary: "Compact Tokyo Night top bar with CPU, memory, disk and AI",
+        id: "tokyo-night-dev",
+        name: "Tokyo Night Dev",
+        summary: "Compact top telemetry bar with CPU, RAM, disk, network and AI",
         edge: Edge::Top,
         hide: Hide::Never,
         icon_size: 22.0,
         island_gap: 6.0,
         edge_margin: 6.0,
+        magnify: false,
         split_status: true,
-        order: &[Apps, Cpu, Memory, Disk, Ai, Pill, Network, Connection, Volume, Battery, Clock],
-        zones: &[(Apps, Left), (Network, Right), (Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
+        order: &[Apps, Ai, Pill, Cpu, Memory, Disk, Network, Connection, Volume, Clock],
+        zones: &[(Apps, Left), (Ai, Left), (Cpu, Right), (Memory, Right), (Disk, Right), (Network, Right), (Connection, Right), (Volume, Right), (Clock, Right)],
         theme: Theme::Dark,
         glass: Glass::Wallpaper,
-        tint: 0.65,
+        tint: 0.68,
         accent: "#7aa2f7",
+        style: MotionStyle::Calm,
+        speed: MotionSpeed::Snappy,
+        album_colour: false,
     },
     Preset {
-        id: "calm-minimal",
-        name: "Calm Minimal",
-        summary: "Auto-hiding Rosé Pine bar with only the essentials",
+        id: "obsidian-minimal",
+        name: "Obsidian Minimal",
+        summary: "Auto-hiding matte dark bar with warm gold highlights",
         edge: Edge::Bottom,
         hide: Hide::Covered,
         icon_size: 24.0,
         island_gap: 10.0,
-        edge_margin: 10.0,
+        edge_margin: 8.0,
+        magnify: false,
+        split_status: true,
+        order: &[Pill, Apps, Battery, Clock],
+        zones: &[(Pill, Left), (Battery, Right), (Clock, Right)],
+        theme: Theme::Dark,
+        glass: Glass::Solid,
+        tint: 0.90,
+        accent: "#e5c07b",
+        style: MotionStyle::Calm,
+        speed: MotionSpeed::Snappy,
+        album_colour: false,
+    },
+    Preset {
+        id: "nordic-frost",
+        name: "Nordic Frost",
+        summary: "Light icy top bar with relaxed motion and centered clock",
+        edge: Edge::Top,
+        hide: Hide::Never,
+        icon_size: 24.0,
+        island_gap: 10.0,
+        edge_margin: 8.0,
+        magnify: false,
+        split_status: true,
+        order: &[Apps, Weather, Clock, Connection, Volume, Battery, Pill],
+        zones: &[(Apps, Left), (Connection, Right), (Volume, Right), (Battery, Right), (Pill, Right)],
+        theme: Theme::Light,
+        glass: Glass::Live,
+        tint: 0.58,
+        accent: "#88c0d0",
+        style: MotionStyle::Calm,
+        speed: MotionSpeed::Relaxed,
+        album_colour: false,
+    },
+    Preset {
+        id: "cyberpunk-neon",
+        name: "Cyberpunk Neon",
+        summary: "High-contrast dark solid dock with magenta glow and telemetry",
+        edge: Edge::Bottom,
+        hide: Hide::Never,
+        icon_size: 30.0,
+        island_gap: 10.0,
+        edge_margin: 12.0,
+        magnify: true,
+        split_status: true,
+        order: &[Cpu, Network, Ai, Pill, Apps, Connection, Volume, Clock],
+        zones: &[(Cpu, Left), (Network, Left), (Ai, Left), (Connection, Right), (Volume, Right), (Clock, Right)],
+        theme: Theme::Dark,
+        glass: Glass::Solid,
+        tint: 0.86,
+        accent: "#ff2a85",
+        style: MotionStyle::Springy,
+        speed: MotionSpeed::Snappy,
+        album_colour: false,
+    },
+    Preset {
+        id: "rose-pine-zen",
+        name: "Rosé Pine Zen",
+        summary: "Auto-hiding wide-spaced dock with calm rose-gold accents",
+        edge: Edge::Bottom,
+        hide: Hide::Covered,
+        icon_size: 24.0,
+        island_gap: 12.0,
+        edge_margin: 14.0,
+        magnify: true,
         split_status: true,
         order: &[Pill, Apps, Battery, Connection, Clock],
         zones: &[(Battery, Right), (Connection, Right), (Clock, Right)],
         theme: Theme::Dark,
-        glass: Glass::Live,
-        tint: 0.55,
-        accent: "#c4a7e7",
+        glass: Glass::Wallpaper,
+        tint: 0.56,
+        accent: "#ebbcba",
+        style: MotionStyle::Calm,
+        speed: MotionSpeed::Relaxed,
+        album_colour: false,
     },
 ];
 
@@ -153,6 +248,7 @@ impl Preset {
         cfg.bar.icon_size = self.icon_size;
         cfg.bar.island_gap = self.island_gap;
         cfg.bar.edge_margin = self.edge_margin;
+        cfg.bar.magnify = self.magnify;
         cfg.bar.split_status = self.split_status;
         cfg.bar.order = self.order.to_vec();
         cfg.bar.zones = self.zones.iter().copied().filter(|(_, z)| *z != Zone::Center).collect();
@@ -160,6 +256,9 @@ impl Preset {
         cfg.look.glass = self.glass;
         cfg.look.tint = self.tint;
         cfg.look.accent = self.accent.into();
+        cfg.look.style = self.style;
+        cfg.look.speed = self.speed;
+        cfg.look.album_colour = self.album_colour;
         cfg.repair();
     }
     pub fn matches(&self, cfg: &Config) -> bool {
@@ -170,6 +269,7 @@ impl Preset {
             && b.icon_size == self.icon_size
             && b.island_gap == self.island_gap
             && b.edge_margin == self.edge_margin
+            && b.magnify == self.magnify
             && b.split_status == self.split_status
             && b.order.as_slice() == self.order
             && b.zones.len() == self.zones.len()
@@ -178,12 +278,16 @@ impl Preset {
             && l.glass == self.glass
             && (l.tint - self.tint).abs() < 1e-4
             && l.accent == self.accent
+            && l.style == self.style
+            && l.speed == self.speed
+            && l.album_colour == self.album_colour
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::Color;
     use crate::config::Lang;
 
     #[test]
@@ -197,10 +301,13 @@ mod tests {
         base.bar.icons.insert("app.one".into(), "C:\\icon.png".into());
         base.feeds.github = "ada".into();
 
-        assert_eq!(ALL.len(), 7);
+        assert_eq!(ALL.len(), 10);
         assert!(ALL[0].matches(&Config::default()));
 
         for p in ALL {
+            if !p.accent.is_empty() {
+                assert!(Color::parse(p.accent).is_some(), "invalid accent color in preset {}: {}", p.id, p.accent);
+            }
             let mut c = base.clone();
             p.apply(&mut c);
             assert!(p.matches(&c), "preset {} did not match after apply", p.id);

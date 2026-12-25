@@ -326,6 +326,15 @@ pub fn elevated(pid: u32) -> bool {
     }
 }
 
+/// True when a window's style and visible bounds indicate a true fullscreen app
+/// (borderless popup, F11 browser, game), not a normal titled window sized to fill the screen.
+pub(crate) fn is_fullscreen_rect(style: WINDOW_STYLE, r: RECT, mon: RECT) -> bool {
+    if style.contains(WS_CAPTION) && (style.contains(WS_MAXIMIZE) || style.contains(WS_THICKFRAME)) {
+        return false;
+    }
+    r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom
+}
+
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
     unsafe {
@@ -343,19 +352,17 @@ pub fn fullscreen(h: isize) -> Option<isize> {
             return None;
         }
         let mut r = RECT::default();
-        GetWindowRect(w, &mut r).ok()?;
+        // Use visible frame bounds so Windows' invisible resize borders do not trigger false positives.
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(w, &mut r).ok()?;
+        }
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
         let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         if !GetMonitorInfoW(m, &mut i).as_bool() {
             return None;
         }
-        // A maximised window with a caption is not full screen even when it overlaps the edges.
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        if style.contains(WS_CAPTION) && style.contains(WS_MAXIMIZE) {
-            return None;
-        }
-        let q = i.rcMonitor;
-        (r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom).then_some(m.0 as isize)
+        is_fullscreen_rect(style, r, i.rcMonitor).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
@@ -497,4 +504,27 @@ pub fn describe(exe: &str) -> String {
         (!s.trim().is_empty()).then(|| s.trim().to_string())
     };
     read().unwrap_or_else(|| file_stem(exe))
+}
+
+#[cfg(test)]
+mod fullscreen_tests {
+    use super::*;
+
+    #[test]
+    fn titled_resizable_window_filling_monitor_is_not_fullscreen() {
+        let mon = RECT { left: 0, top: 0, right: 1536, bottom: 864 };
+        // Observed Electron/Antigravity windowed style: WS_VISIBLE | WS_CLIPSIBLINGS | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+        let electron_normal = WINDOW_STYLE(0x14C7_0000);
+        assert!(!is_fullscreen_rect(electron_normal, mon, mon));
+        // Maximized titled window is also not fullscreen.
+        assert!(!is_fullscreen_rect(electron_normal | WS_MAXIMIZE, mon, mon));
+        // Real borderless popup or Chromium F11 (caption stripped) covering the monitor IS fullscreen.
+        let popup = WS_VISIBLE | WS_POPUP;
+        assert!(is_fullscreen_rect(popup, mon, mon));
+        let f11 = WS_VISIBLE | WS_CLIPSIBLINGS;
+        assert!(is_fullscreen_rect(f11, mon, mon));
+        // Borderless window smaller than the monitor is not fullscreen.
+        let partial = RECT { left: 0, top: 0, right: 1535, bottom: 864 };
+        assert!(!is_fullscreen_rect(popup, partial, mon));
+    }
 }

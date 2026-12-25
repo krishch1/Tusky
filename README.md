@@ -10,24 +10,27 @@
   <img src="docs/images/bar-dark.png" width="100%" alt="Tusky floating glass bar rendered in dark theme">
 </p>
 
-Tusky is a standalone Windows 11 shell forked from [Smooth](https://github.com/fursonek/smooth) (`0.4.1`). It renders directly with the Windows compositor (no Electron, no browser engine, no background service) and adds **three-zone bar placement**, **split status modules**, **seven built-in presets**, and **live size/spacing controls** while keeping safe side-by-side defaults so you can run it alongside the Windows taskbar (or Smooth).
+Tusky is a standalone Windows 11 shell written in Rust. It renders directly with the Windows compositor (no Electron, no browser engine, no background service) and combines **three-zone bar placement**, **split status modules**, **ten built-in presets**, and **live size/spacing controls** with safe side-by-side defaults so you can run it alongside the Windows taskbar.
 
-> **Early release (`0.1.0`).** `tusky.exe --try` starts beside the Windows taskbar without hiding it or grabbing shortcuts.
+> **Early release (`0.1.1`).** `tusky.exe --try` starts beside the Windows taskbar without hiding it or grabbing shortcuts.
 
-## What's New in Tusky
+## What Tusky Offers
 
-### 7 Built-In Presets (*Settings → Bar → Presets*)
+### 10 Built-In Presets (*Settings → Bar → Presets*)
 | Preset | Edge | Style & Highlights |
 | --- | --- | --- |
 | **Tusky Default** | Bottom | Centered floating glass islands with wallpaper accent |
-| **DockLike Glass** | Bottom | Floating dock with clearer blur, larger icons, and right status |
-| **Windows Classic** | Bottom | Apps on the left, pill centered, status pinned right |
-| **Top Split** | Top | Waybar/macOS-inspired top bar with a centered clock |
-| **Adaptive Islands** | Bottom | Three grouped islands in a Catppuccin Mocha palette |
-| **Developer Telemetry** | Top | Compact Tokyo Night top bar with CPU, memory, disk, and AI |
-| **Calm Minimal** | Bottom | Auto-hiding Rosé Pine bar with only the essentials |
+| **Liquid Glass Dock** | Bottom | Clear frosted floating dock (`tint 0.30`) with `36 px` icons and snappy bounce |
+| **macOS Top Split** | Top | Slim top menu bar with centered clock and crisp calm motion |
+| **Windows 11 Classic** | Bottom | Flush taskbar layout with Fluent blue (`#60cdff`) accent and steady spacing |
+| **Catppuccin Mocha** | Bottom | Three dark island groups with soft mauve (`#cba6f7`) accent |
+| **Tokyo Night Dev** | Top | Compact wallpaper-glass telemetry bar with CPU, RAM, disk, network, and AI |
+| **Obsidian Minimal** | Bottom | Auto-hiding matte dark solid bar with warm gold (`#e5c07b`) highlights |
+| **Nordic Frost** | Top | Light icy top bar (`#88c0d0`) with relaxed motion and centered clock |
+| **Cyberpunk Neon** | Bottom | High-contrast dark solid dock with magenta (`#ff2a85`) accent and telemetry |
+| **Rosé Pine Zen** | Bottom | Auto-hiding wide-spaced dock with calm rose-gold (`#ebbcba`) accents |
 
-Switching presets preserves your personal data, pinned apps, hidden apps, custom icons, language, and feed settings.
+Presets configure edge, auto-hide mode, icon size, island gap, screen margin, magnification, zones, theme, glass backdrop, tint, accent, motion style/speed, and album coloring — while preserving your personal data, pinned apps, hidden apps, custom icons, language, and feed settings.
 
 ### 3-Zone Bar Layout & Split Status
 - Place `apps`, the `pill`, and status modules into **Left**, **Center**, or **Right** zones under *Settings → Bar → Layout and status*.
@@ -45,7 +48,7 @@ Changes apply live as you adjust them, persist in `config.toml`, stay synced acr
 - Separate binary (`tusky.exe`), data directory (`%LOCALAPPDATA%\Tusky`), mutex (`Local\TuskyShell-*`), window classes, env vars (`TUSKY_HOME`, `TUSKY_TEST`, `TUSKY_SCREEN`), and install/uninstall entries.
 - `replace_taskbar`, `win_key`, `alt_tab`, `media_keys`, `clips_key`, and `updates` all default to `false` out of the box. Enable only what you want in Settings.
 
-## Core Shell Features (from Smooth)
+## Core Shell Features
 
 - **Floating glass bar & dynamic pill:** wallpaper-adaptive colors, dark/light themes, English and Polish localization, drag-to-reorder islands and apps, live window previews, and optional auto-hide.
 - **Home panel:** media player with seek bar, timer/focus mode, stash/drop shelf, to-do list, notifications, and calendar.
@@ -129,8 +132,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for screenshot rendering and release inst
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Core architecture and design rules |
 | [`.github/workflows`](.github/workflows) | CI checks (`ci.yml`) and tag-triggered GitHub Releases (`release.yml`) |
 
-Internal crate names (`smooth-*`) remain unchanged from upstream to keep the fork diff minimal and maintainable.
-
 ## Known Limits
 
 - Virtual desktops and `Win+Tab` stay with Windows.
@@ -141,6 +142,4 @@ Internal crate names (`smooth-*`) remain unchanged from upstream to keep the for
 
 ## License & Credits
 
-Tusky is licensed under the **[GNU GPL, version 3](LICENSE)** (`motion`, `shapes`, and `compose` are dual-licensed MIT or Apache-2.0).
-
-Built on **[Smooth](https://github.com/fursonek/smooth)** (`0.4.1`). Weather data (when enabled) by [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Tusky is an independent project and is not affiliated with or endorsed by Microsoft.
+Tusky is licensed under the **[GNU GPL, version 3](LICENSE)** (`motion`, `shapes`, and `compose` are dual-licensed MIT or Apache-2.0). Weather data (when enabled) by [Open-Meteo](https://open-meteo.com) (CC BY 4.0). Tusky is an independent project and is not affiliated with or endorsed by Microsoft.
