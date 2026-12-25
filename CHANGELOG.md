@@ -1,0 +1,24 @@
+# Changes
+
+The section matching each tag becomes the GitHub release notes and what Tusky shows before updating, written in plain language.
+
+## 0.1.0
+
+First standalone release of **Tusky**, a lightweight Windows 11 shell forked from Smooth `0.4.1` with customizable bar zones, split status modules, built-in presets, and safe side-by-side defaults.
+
+### New
+
+- Seven built-in presets under *Settings → Bar → Presets*: Tusky Default, DockLike Glass, Windows Classic, Top Split, Adaptive Islands, Developer Telemetry, and Calm Minimal.
+- Three-zone bar layout (`Left`, `Center`, `Right`) so you can place apps, the pill, and status items on whichever side you prefer.
+- Split status mode with five independent modules: Clock, Battery, Connection, Volume, and Weather. Missing sensors stay hidden and low-width bars drop modules by priority tier.
+- Size and spacing controls under *Settings → Bar* for app icon size, spacing between islands, and distance from the screen edge, with live apply and Reset.
+- Complete OS isolation from Smooth: separate executable (`tusky.exe`), data folder (`%LOCALAPPDATA%\Tusky`), mutex, window classes, env vars (`TUSKY_HOME`, `TUSKY_TEST`, `TUSKY_SCREEN`), and install/uninstall entries.
+
+### Safety & Defaults
+
+- `replace_taskbar`, `win_key`, `alt_tab`, `media_keys`, `clips_key`, and `updates` default to `false`, so Tusky can run beside the Windows taskbar or Smooth without taking over keys or hiding anything.
+- Release checks target `krishch1/Tusky` when updates are enabled, with SHA-256 verification and automatic rollback if a new build fails to start.
+
+### Credits
+
+- Based on [Smooth](https://github.com/fursonek/smooth) (`0.4.1`), licensed under GPL-3.0.

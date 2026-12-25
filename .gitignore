@@ -1,0 +1,38 @@
+# Build & debug outputs
+/target/
+/out/
+*.pdb
+
+# Local environment & secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Runtime & user state artifacts
+config.toml
+crash.txt
+taskbar.txt
+update.json
+*.before-tusky
+*.log
+*.tmp
+*.bak
+
+# Editor & OS metadata
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Agent / scratch directories
+.superpowers/
+/scratch/
+
+# Upstream Smooth media/promo files not part of Tusky
+/film/
+/docs/images/banner.webp
+/docs/images/dark.jpg
+/docs/images/light.jpg
+/docs/images/clipboard.jpg
