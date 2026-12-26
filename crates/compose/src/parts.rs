@@ -277,33 +277,35 @@ impl Caret {
 /// How far the pointer reaches: icons near it grow. One per bar.
 pub struct Lens {
     pub props: CompositionPropertySet,
+    active: std::cell::Cell<bool>,
 }
 impl Lens {
     pub fn new(gfx: &Gfx) -> Result<Lens> {
         let props = gfx.compositor.CreatePropertySet()?;
         props.InsertScalar(h!("x"), 0.0)?;
         props.InsertScalar(h!("k"), 0.0)?;
-        Ok(Lens { props })
+        Ok(Lens { props, active: std::cell::Cell::new(false) })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
+    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times
+    /// with a C2-continuous quintic falloff across neighboring icons.
     pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
         let c = v.Compositor()?;
         let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
-        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
+        let falloff = format!("{near} * {near} * {near} * ({near} * ({near} * 6 - 15) + 10)");
+        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {falloff}, 1 + l.k * m * {falloff}, 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
-        e.SetScalarParameter(h!("r"), reach)?;
-        e.SetScalarParameter(h!("m"), max - 1.0)?;
+        e.SetScalarParameter(h!("r"), reach.max(1.0))?;
+        e.SetScalarParameter(h!("m"), (max - 1.0).max(0.0))?;
         v.StartAnimation(h!("Scale"), &e)
     }
-    pub fn follow(&self, x: f32) -> Result<()> {
-        self.props.InsertScalar(h!("x"), x)
+    /// Track pointer position; snaps on initial entry, spring-tracks while active.
+    pub fn follow(&self, x: f32, spring: Option<Spring>) -> Result<()> {
+        let on = spring.filter(|_| self.active.get());
+        go(&self.props, h!("x"), None, x, on, Duration::ZERO)
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
-    pub fn strength(&self, k: f32, time: Duration) -> Result<()> {
-        let c = self.props.Compositor()?;
-        let a = c.CreateScalarKeyFrameAnimation()?;
-        a.InsertKeyFrame(1.0, k)?;
-        a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-        self.props.StartAnimation(h!("k"), &a)
+    pub fn strength(&self, k: f32, spring: Option<Spring>) -> Result<()> {
+        self.active.set(k > 0.5);
+        go(&self.props, h!("k"), None, k.clamp(0.0, 1.0), spring, Duration::ZERO)
     }
 }

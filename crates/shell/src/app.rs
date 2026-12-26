@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionPreset, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -623,7 +623,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Reserve => self.reserve(),
-            Tick::Restyle => self.restyle(),
+            Tick::Restyle => self.restyle_with(true),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
@@ -667,7 +667,7 @@ impl App {
                 if look != self.st.look {
                     self.st.look = look;
                     self.look();
-                    self.restyle();
+                    self.restyle_with(true);
                     self.wallpaper();
                 }
                 self.after(Tick::Display, 400);
@@ -987,13 +987,16 @@ impl App {
             }
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
+                if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Settings(_))) {
+                    st.studio_wall = st.wallpaper.as_deref().map(preview_thumb);
+                }
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
                 let glass = !self.walls.is_empty();
                 if accent != st.accent || glass {
                     st.accent = accent;
                     self.look();
-                    self.restyle();
+                    self.restyle_with(true);
                 }
                 self.dirty |= topic::WALL;
             }
@@ -1031,6 +1034,16 @@ impl App {
                 MotionSpeed::Normal => Speed::Normal,
                 MotionSpeed::Snappy => Speed::Snappy,
             },
+            preset: match cfg.look.motion_preset {
+                MotionPreset::Fluid => smooth_motion::Preset::Fluid,
+                MotionPreset::Snappy => smooth_motion::Preset::Snappy,
+                MotionPreset::Elastic => smooth_motion::Preset::Elastic,
+                MotionPreset::Cinematic => smooth_motion::Preset::Cinematic,
+                MotionPreset::Minimal => smooth_motion::Preset::Minimal,
+            },
+            stiffness: cfg.look.motion_stiffness,
+            damping: cfg.look.motion_damping,
+            speed_scale: cfg.look.motion_speed,
             reduced: !sys.animations,
         };
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
@@ -1040,10 +1053,13 @@ impl App {
         !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
     }
     pub fn restyle(&mut self) {
+        self.restyle_with(false);
+    }
+    pub fn restyle_with(&mut self, animate: bool) {
         let solid = self.solid();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| self.st.cfg.look.glass == Glass::Wallpaper);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            let _ = s.restyle(&self.st, self.motion, solid, wall, animate);
         }
         self.dirty = topic::ALL;
     }
@@ -1473,6 +1489,7 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
+                self.st.studio_wall = self.st.wallpaper.as_deref().map(preview_thumb);
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
@@ -1489,6 +1506,9 @@ impl App {
         self.forget_password();
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
+        }
+        if matches!(p.what, What::Settings(_)) {
+            self.st.studio_wall = None;
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
@@ -1903,6 +1923,27 @@ impl App {
     pub fn before(&self) -> isize {
         self.before
     }
+}
+
+/// Downscale a wallpaper thumbnail for Studio's compact dock preview (≤ 240×72 px, ~69 KB).
+fn preview_thumb(b: &Bitmap) -> Rc<Bitmap> {
+    let (max_w, max_h) = (240u32, 72u32);
+    if b.w == 0 || b.h == 0 || (b.w <= max_w && b.h <= max_h) {
+        return Bitmap::new(b.w.max(1), b.h.max(1), if b.bgra.is_empty() { vec![0, 0, 0, 0] } else { b.bgra.clone() });
+    }
+    let scale = (max_w as f32 / b.w as f32).min(max_h as f32 / b.h as f32);
+    let tw = ((b.w as f32 * scale).round() as u32).clamp(1, max_w);
+    let th = ((b.h as f32 * scale).round() as u32).clamp(1, max_h);
+    let mut out = Vec::with_capacity((tw * th * 4) as usize);
+    for y in 0..th {
+        let sy = (y as u64 * b.h as u64 / th as u64).min((b.h - 1) as u64) as usize;
+        for x in 0..tw {
+            let sx = (x as u64 * b.w as u64 / tw as u64).min((b.w - 1) as u64) as usize;
+            let i = (sy * b.w as usize + sx) * 4;
+            out.extend_from_slice(&b.bgra[i..i + 4]);
+        }
+    }
+    Bitmap::new(tw, th, out)
 }
 
 /// Start the interface and stay in it until the end.

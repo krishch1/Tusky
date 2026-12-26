@@ -130,6 +130,9 @@ pub struct Overlay {
     panels: ContainerVisual,
     touch: Touch,
     style: GlassStyle,
+    bar_style: GlassStyle,
+    shadow_scale: Option<u32>,
+    last_dark: Option<bool>,
     wall: Option<Layer>,
     lens: Lens,
     thumbs: Thumbs,
@@ -195,6 +198,9 @@ impl Overlay {
             panels,
             touch,
             style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            bar_style: GlassStyle::bar(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
+            shadow_scale: Some(scale.to_bits()),
+            last_dark: Some(st.pal.dark),
             wall: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
@@ -236,9 +242,12 @@ impl Overlay {
     }
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
-    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>) -> Result<()> {
+    pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>, animate: bool) -> Result<()> {
         let backdrop = match wall {
-            _ if solid => Backdrop::Solid,
+            _ if solid => {
+                self.wall = None;
+                Backdrop::Solid
+            }
             Some(b) => {
                 let l = self.gfx.layer()?;
                 l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
@@ -247,12 +256,31 @@ impl Overlay {
                 self.wall = Some(l);
                 Backdrop::Wallpaper(brush)
             }
-            None => Backdrop::Live,
+            None => {
+                self.wall = None;
+                Backdrop::Live
+            }
         };
-        self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
+        let strength = Self::shadow(st);
+        let scale_bits = self.scale.to_bits();
+        if self.shadow_scale == Some(scale_bits) {
+            self.style = self.style.with_backdrop(backdrop.clone(), strength);
+            self.bar_style = self.bar_style.with_backdrop(backdrop, strength * smooth_compose::glass::BAR_SHADOW_SCALE);
+        } else {
+            self.style = GlassStyle::new(&self.gfx, backdrop.clone(), self.scale, strength)?;
+            self.bar_style = GlassStyle::bar(&self.gfx, backdrop, self.scale, strength)?;
+            self.shadow_scale = Some(scale_bits);
+        }
+        let glass_time = if animate { motion.theme() } else { Duration::ZERO };
+        let theme_flip = self.last_dark.replace(st.pal.dark).is_some_and(|d| d != st.pal.dark);
+        let page_time = if animate && theme_flip { motion.theme() } else { Duration::ZERO };
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
-            s.redo(&cx, &self.style)?;
+        for s in self.bar.iter_mut().map(|b| &mut b.1) {
+            let st_ref = if matches!(s.what, What::Island(_)) { &self.bar_style } else { &self.style };
+            s.redo(&cx, st_ref, glass_time, page_time)?;
+        }
+        for s in [&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten() {
+            s.redo(&cx, &self.style, glass_time, page_time)?;
         }
         self.target = None;
         Ok(())
@@ -318,12 +346,7 @@ impl Overlay {
                     let (_, mut s) = old.remove(k);
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
-                    // Growing swings a little, going back does not.
-                    let spring = match panel {
-                        _ if held || unseen => None,
-                        None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
-                        _ => motion.panel(),
-                    };
+                    let spring = morph_spring(motion, s.rect, *r, opens, s.what == what, held || unseen);
                     s.update(&cx, &what, *r, dirty, spring)?;
                     if opens || held {
                         s.glass.lift(0.0, motion.feedback())?;
@@ -339,14 +362,15 @@ impl Overlay {
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let st_ref = if matches!(what, What::Island(_)) { &self.bar_style } else { &self.style };
+                    let s = Surface::new(&cx, st_ref, size, &what, *r, edge)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
                         c.stow()?;
                         s.glass.show()?;
                     } else {
-                        s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
+                        s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover(), motion.pop_spring(), motion.pop_scale())?;
                     }
                     self.carriers.push((*i, c));
                     self.bar.push((*i, s));
@@ -383,7 +407,7 @@ impl Overlay {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
+                    s.update(&cx, &p.what, r, dirty, morph_spring(motion, s.rect, r, s.what != p.what, s.what == p.what, jump))?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -395,7 +419,7 @@ impl Overlay {
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time, motion.pop_spring(), motion.pop_scale())?;
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
@@ -584,15 +608,15 @@ impl Overlay {
         let _ = match x {
             Some(x) => {
                 let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-                self.lens.follow((x - left) * self.scale)
+                self.lens.follow((x - left) * self.scale, motion.follow())
             }
             None => Ok(()),
         }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover()));
+        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.follow()));
     }
-    pub fn lens_to(&self, x: f32) {
+    pub fn lens_to(&self, x: f32, motion: Motion) {
         let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-        let _ = self.lens.follow((x - left) * self.scale);
+        let _ = self.lens.follow((x - left) * self.scale, motion.follow());
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -616,6 +640,7 @@ impl Overlay {
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
         let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
+        let mut leaving = false;
         for (i, s, c, on) in list {
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
@@ -629,13 +654,18 @@ impl Overlay {
                 let near = (1.0 - f / 600.0).max(0.0);
                 c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
             } else {
+                leaving = true;
                 // The furthest go first, the last one is where the pointer was.
                 let after = motion.wave((last - f) * 0.4);
                 longest = longest.max(after);
                 c.leave(Away { x: pull * 0.6, y: dy, scale: 0.72 }, motion.sink(), after, motion.popover())
             };
         }
-        longest + motion.popover()
+        if leaving {
+            longest + motion.popover().max(motion.hide_settle())
+        } else {
+            longest + motion.popover()
+        }
     }
 
     /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
@@ -652,7 +682,8 @@ impl Overlay {
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
-            self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
+            let pad = if motion.reduced { Duration::ZERO } else { Duration::from_millis(60) };
+            self.hide_at = Some(Instant::now() + time + pad);
         } else if was == Side::Gone {
             self.wake();
         }
@@ -815,6 +846,24 @@ impl Drop for Overlay {
     }
 }
 
+/// Select spring for morphing a docked island or floating panel between rects.
+fn morph_spring(motion: Motion, old: Rect, new: Rect, opens: bool, same_what: bool, instant: bool) -> Option<smooth_motion::Spring> {
+    if instant {
+        return None;
+    }
+    let pure_slide = (new.w - old.w).abs() < 0.5 && (new.h - old.h).abs() < 0.5;
+    let shrinking = new.w <= old.w && new.h <= old.h;
+    if pure_slide && same_what {
+        motion.follow()
+    } else if shrinking && !opens {
+        motion.retreat()
+    } else if same_what {
+        motion.follow().or_else(|| motion.panel())
+    } else {
+        motion.panel()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -828,5 +877,23 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+    }
+
+    #[test]
+    fn morph_spring_handles_expand_shrink_slide_and_reduced_motion() {
+        let small = rect(0.0, 0.0, 100.0, 44.0);
+        let moved = rect(40.0, 0.0, 100.0, 44.0);
+        let big = rect(0.0, 0.0, 320.0, 420.0);
+        for preset in [smooth_motion::Preset::Fluid, smooth_motion::Preset::Snappy, smooth_motion::Preset::Elastic, smooth_motion::Preset::Cinematic, smooth_motion::Preset::Minimal] {
+            let m = Motion { preset, ..Motion::default() };
+            assert_eq!(morph_spring(m, small, moved, false, true, false), m.follow());
+            assert_eq!(morph_spring(m, big, small, false, false, false), m.retreat());
+            assert!(morph_spring(m, big, small, false, false, false).unwrap().zeta >= 1.0);
+            assert_eq!(morph_spring(m, small, big, true, false, false), m.panel());
+            assert_eq!(morph_spring(m, small, big, false, false, true), None);
+        }
+        let r = Motion { reduced: true, ..Motion::default() };
+        assert_eq!(morph_spring(r, small, big, true, false, false), None);
+        assert_eq!(morph_spring(r, big, small, false, false, false), None);
     }
 }

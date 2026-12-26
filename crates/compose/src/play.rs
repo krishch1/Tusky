@@ -61,11 +61,15 @@ impl Carrier {
 }
 
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
-/// The centre point of the visual is where it stands.
-pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
-    if time.is_zero() {
+/// `gain` scales bounce height and squash/stretch to match the active motion preset.
+pub fn hop(v: &Visual, up: f32, time: Duration, gain: f32) -> Result<()> {
+    let gain = gain.clamp(0.0, 1.4);
+    if time.is_zero() || gain <= 0.0 {
         return Ok(());
     }
+    let up = up * gain;
+    let sx = 0.08 * gain;
+    let sy = 0.12 * gain;
     let c = v.Compositor()?;
     let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.2, Y: 0.75 }, Vector2 { X: 0.45, Y: 1.0 })?;
     let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.8, Y: 0.25 })?;
@@ -77,9 +81,9 @@ pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
         a.SetDuration(span(time))?;
         v.StartAnimation(name, &a)
     };
-    move_through(h!("Offset.Y"), &[(0.08, 0.0, &fall), (0.36, -up, &rise), (0.64, 0.0, &fall), (0.80, -up * 0.16, &rise), (1.0, 0.0, &fall)])?;
-    move_through(h!("Scale.X"), &[(0.08, 1.08, &fall), (0.24, 0.95, &rise), (0.60, 0.98, &fall), (0.70, 1.10, &rise), (1.0, 1.0, &rise)])?;
-    move_through(h!("Scale.Y"), &[(0.08, 0.88, &fall), (0.24, 1.07, &rise), (0.60, 1.02, &fall), (0.70, 0.88, &rise), (1.0, 1.0, &rise)])
+    move_through(h!("Offset.Y"), &[(0.08, 0.0, &fall), (0.36, -up, &rise), (0.64, 0.0, &fall), (0.80, -up * 0.18, &rise), (1.0, 0.0, &fall)])?;
+    move_through(h!("Scale.X"), &[(0.08, 1.0 + sx, &fall), (0.24, 1.0 - sx * 0.625, &rise), (0.60, 1.0 - sx * 0.25, &fall), (0.70, 1.0 + sx * 1.25, &rise), (1.0, 1.0, &rise)])?;
+    move_through(h!("Scale.Y"), &[(0.08, 1.0 - sy, &fall), (0.24, 1.0 + sy * 0.58, &rise), (0.60, 1.0 + sy * 0.17, &fall), (0.70, 1.0 - sy, &rise), (1.0, 1.0, &rise)])
 }
 /// Sink by about `down` pixels and come back up: what it stands for went away.
 pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {

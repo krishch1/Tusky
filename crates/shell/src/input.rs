@@ -219,7 +219,7 @@ impl App {
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
-                self.screens[n].lens_to(x);
+                self.screens[n].lens_to(x, self.motion);
             }
             return;
         }
@@ -528,6 +528,9 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::MotionStiffness => self.set(|c| c.look.motion_stiffness = smooth_motion::from_slider(v, smooth_motion::STIFFNESS_RANGE)),
+            Slide::MotionDamping => self.set(|c| c.look.motion_damping = smooth_motion::from_slider(v, smooth_motion::DAMPING_RANGE)),
+            Slide::MotionSpeed => self.set(|c| c.look.motion_speed = smooth_motion::from_slider(v, smooth_motion::SPEED_RANGE)),
             Slide::IconSize => self.set(|c| c.bar.icon_size = smooth_core::layout::from_slider(v, smooth_core::layout::ICON_SIZE_RANGE)),
             Slide::IslandGap => self.set(|c| c.bar.island_gap = smooth_core::layout::from_slider(v, smooth_core::layout::ISLAND_GAP_RANGE)),
             Slide::EdgeMargin => self.set(|c| c.bar.edge_margin = smooth_core::layout::from_slider(v, smooth_core::layout::EDGE_MARGIN_RANGE)),

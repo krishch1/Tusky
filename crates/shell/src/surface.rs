@@ -29,8 +29,8 @@ pub struct Cx<'a> {
 }
 
 const TILE: f32 = 480.0;
-/// How much an icon grows right under the pointer.
-const GROWTH: f32 = 1.4;
+/// How much an icon grows right under the pointer (kept inside the bar's rounded border).
+const GROWTH: f32 = 1.18;
 
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
@@ -456,8 +456,9 @@ impl Page {
                     if (fresh || changed) && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                     }
-                    if fresh && s.magnify && cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                        cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                    if (fresh || changed) && s.magnify && cx.st.cfg.bar.magnify && !cx.motion.reduced {
+                        let reach = crate::layout::metrics(cx.st).slot * 2.5 * k;
+                        cx.lens.attach(&holder.cast()?, reach, GROWTH)?;
                     }
                     if self.held.as_deref() != Some(&s.key) {
                         glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
@@ -510,11 +511,11 @@ impl Page {
         let v: Visual = l.visual.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
-            Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
+            Poke::Down => scale(&v, None, cx.motion.press_scale(), cx.motion.feedback(), Duration::ZERO),
             Poke::Up => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             Poke::Hop(_) if cx.motion.hop().is_zero() => scale(&v, None, 1.0, cx.motion.bounce(), Duration::ZERO),
             // A smaller hop takes less time.
-            Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0))),
+            Poke::Hop(high) => play::hop(&v, high * up, cx.motion.hop().mul_f32((high / LEAP).sqrt().min(1.0)), cx.motion.hop_gain()),
             Poke::Dip => play::dip(&v, 7.0 * up, cx.motion.bounce()),
         }
     }
@@ -797,6 +798,9 @@ impl Surface {
             }
             let was = std::mem::replace(&mut self.page, next);
             was.leave(out)?;
+            while self.old.len() >= 2 {
+                self.old.remove(0).0.remove(&self.glass);
+            }
             self.old.push((was, Instant::now() + out));
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r)?;
@@ -804,15 +808,28 @@ impl Surface {
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
     }
-    /// Colours or sizes changed: start over, without a transition.
-    pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
-        for (p, _) in self.old.drain(..) {
-            p.remove(&self.glass);
-        }
+    /// Colours or sizes changed: animate glass in place and crossfade pages on light/dark switches.
+    pub fn redo(&mut self, cx: &Cx, style: &GlassStyle, glass_time: Duration, page_time: Duration) -> Result<()> {
+        self.glass.style_smooth(style, &cx.st.pal, glass_time)?;
         let mut next = Page::new(cx, &self.glass)?;
         next.paint(cx, &self.glass, &self.what, self.rect)?;
-        std::mem::replace(&mut self.page, next).remove(&self.glass);
+        let was = std::mem::replace(&mut self.page, next);
+        if page_time.is_zero() {
+            for (p, _) in self.old.drain(..) {
+                p.remove(&self.glass);
+            }
+            was.remove(&self.glass);
+        } else {
+            while !self.old.is_empty() {
+                self.old.remove(0).0.remove(&self.glass);
+            }
+            for v in [&self.page.root, &self.page.above] {
+                fade(v, Some(0.0), 1.0, page_time, Duration::ZERO)?;
+            }
+            let out = page_time.mul_f32(0.85);
+            was.leave(out)?;
+            self.old.push((was, Instant::now() + out));
+        }
         Ok(())
     }
     /// A point of the overlay as a point of the page, if it is on this glass.

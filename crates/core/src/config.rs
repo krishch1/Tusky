@@ -48,6 +48,7 @@ choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
+choice!(MotionPreset { Fluid, Snappy, Elastic, Cinematic, Minimal });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
@@ -182,6 +183,13 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub motion_preset: MotionPreset,
+    /// Multiplier for spring frequency (`STIFFNESS_RANGE`).
+    pub motion_stiffness: f32,
+    /// Multiplier for damping ratio (`DAMPING_RANGE`).
+    pub motion_damping: f32,
+    /// Multiplier for motion speed (`SPEED_RANGE`).
+    pub motion_speed: f32,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -315,6 +323,10 @@ impl Default for Look {
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            motion_preset: MotionPreset::Fluid,
+            motion_stiffness: 1.0,
+            motion_damping: 1.0,
+            motion_speed: 1.0,
             marquee: true,
             album_colour: true,
         }
@@ -475,6 +487,9 @@ impl Config {
         }
         self.bar.zones.retain(|_, z| *z != Zone::Center);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.motion_stiffness = smooth_motion::clamp_factor(self.look.motion_stiffness, smooth_motion::STIFFNESS_RANGE, 1.0);
+        self.look.motion_damping = smooth_motion::clamp_factor(self.look.motion_damping, smooth_motion::DAMPING_RANGE, 1.0);
+        self.look.motion_speed = smooth_motion::clamp_factor(self.look.motion_speed, smooth_motion::SPEED_RANGE, 1.0);
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -586,5 +601,17 @@ mod tests {
         assert_eq!(split.bar.zone(Island::Clock), Zone::Center);
         // Round-trip keeps split status and zones.
         assert_eq!(Config::parse(&toml::to_string_pretty(&split).unwrap()), split);
+    }
+    #[test]
+    fn motion_defaults_compat_and_clamping() {
+        let old = Config::parse("[look]\nstyle = \"calm\"\nspeed = \"relaxed\"\n");
+        assert_eq!((old.look.style, old.look.speed), (MotionStyle::Calm, MotionSpeed::Relaxed));
+        assert_eq!(old.look.motion_preset, MotionPreset::Fluid);
+        assert_eq!((old.look.motion_stiffness, old.look.motion_damping, old.look.motion_speed), (1.0, 1.0, 1.0));
+
+        let custom = Config::parse("[look]\nmotion_preset = \"elastic\"\nmotion_stiffness = 9.0\nmotion_damping = -1.0\nmotion_speed = nan\n");
+        assert_eq!(custom.look.motion_preset, MotionPreset::Elastic);
+        assert_eq!((custom.look.motion_stiffness, custom.look.motion_damping, custom.look.motion_speed), (2.0, 0.4, 1.0));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&custom).unwrap()), custom);
     }
 }

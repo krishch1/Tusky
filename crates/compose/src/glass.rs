@@ -41,21 +41,41 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    pub shadow_opacity: f32,
 }
+
+/// Default shadow parameters for floating panels and compact bar islands.
+pub const PANEL_SHADOW_REACH: f32 = 34.0;
+pub const PANEL_SHADOW_CORNER: f32 = 22.0;
+pub const BAR_SHADOW_REACH: f32 = 14.0;
+pub const BAR_SHADOW_CORNER: f32 = 18.0;
+pub const BAR_SHADOW_SCALE: f32 = 0.65;
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
+        Self::with_shadow(gfx, backdrop, scale, strength, PANEL_SHADOW_REACH, PANEL_SHADOW_CORNER)
+    }
+    /// Tighter contact shadow for bar islands so halos do not bleed far over active apps.
+    pub fn bar(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
+        Self::with_shadow(gfx, backdrop, scale, strength * BAR_SHADOW_SCALE, BAR_SHADOW_REACH, BAR_SHADOW_CORNER)
+    }
+    /// Reuse an existing shadow texture while updating backdrop mode or shadow opacity.
+    pub fn with_backdrop(&self, backdrop: Backdrop, shadow_opacity: f32) -> GlassStyle {
+        GlassStyle { backdrop, shadow: self.shadow.clone(), shadow_reach: self.shadow_reach, shadow_opacity }
+    }
+    fn with_shadow(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, reach_u: f32, corner_u: f32) -> Result<GlassStyle> {
+        let (reach, corner) = ((reach_u * scale).round(), (corner_u * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
+        // Bake at unit strength so dark/light transitions animate shadow.Opacity without rebuilding bitmaps.
+        let px = shadow_pixels(n, reach, corner, 1.0);
         let layer = gfx.layer()?;
         layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
         layer.stretch()?;
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, shadow_opacity: strength.clamp(0.0, 1.0) })
     }
 }
 
@@ -106,6 +126,18 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// Cached brushes and stops so tint/theme transitions animate in place without reallocating.
+    tint_stops: RefCell<Option<(CompositionColorGradientStop, CompositionColorGradientStop)>>,
+    rim_stops: RefCell<Option<(CompositionColorGradientStop, CompositionColorGradientStop)>>,
+    tint_colors: Cell<Option<(Color, Color)>>,
+    rim_colors: Cell<Option<(Color, Color)>>,
+    solid_brush: RefCell<Option<CompositionColorBrush>>,
+    solid_color: Cell<Option<Color>>,
+    backdrop_kind: Cell<u8>,
+    live_dark: Cell<Option<bool>>,
+    frost_state: Cell<Option<(bool, u32)>>,
+    shadow_reach: Cell<Option<u32>>,
+    shadow_opacity: Cell<Option<f32>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -126,7 +158,7 @@ impl Glass {
         let pos2 = expr(&HSTRING::from(POS))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
-        let radius = expr(h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))"))?;
+        let radius = expr(h!("Vector2(Max(0, Min(g.r, Min(g.w, g.h) / 2)), Max(0, Min(g.r, Min(g.w, g.h) / 2)))"))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
@@ -153,7 +185,7 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(0, Min(g.r, Min(g.w, g.h) / 2) - 0.5), Max(0, Min(g.r, Min(g.w, g.h) / 2) - 0.5))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
@@ -181,6 +213,17 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            tint_stops: RefCell::new(None),
+            rim_stops: RefCell::new(None),
+            tint_colors: Cell::new(None),
+            rim_colors: Cell::new(None),
+            solid_brush: RefCell::new(None),
+            solid_color: Cell::new(None),
+            backdrop_kind: Cell::new(0),
+            live_dark: Cell::new(None),
+            frost_state: Cell::new(None),
+            shadow_reach: Cell::new(None),
+            shadow_opacity: Cell::new(None),
         })
     }
 
@@ -202,58 +245,141 @@ impl Glass {
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        self.style_smooth(s, p, Duration::ZERO)
+    }
+
+    /// Apply glass backdrop, tint, rim, and shadow style, smoothly animating colors and shadow
+    /// opacity in place when `time` is non-zero without reallocating brushes or bitmaps.
+    pub fn style_smooth(&self, s: &GlassStyle, p: &Palette, time: Duration) -> Result<()> {
         let c = &self.gfx.compositor;
+        let kind: u8 = match &s.backdrop {
+            Backdrop::Solid => 1,
+            Backdrop::Wallpaper(_) => 2,
+            Backdrop::Live => 3,
+        };
+        let was_kind = self.backdrop_kind.replace(kind);
         match &s.backdrop {
             Backdrop::Live => {
-                // Raw blur washes colours out; put some life back.
-                let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                brush.SetSourceParameter(h!("behind"), &c.CreateHostBackdropBrush()?)?;
-                self.backdrop.SetBrush(&brush)?;
+                if was_kind != 3 || self.live_dark.get() != Some(p.dark) {
+                    // Raw blur washes colours out; put some life back.
+                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+                    brush.SetSourceParameter(h!("behind"), &c.CreateHostBackdropBrush()?)?;
+                    self.backdrop.SetBrush(&brush)?;
+                    self.live_dark.set(Some(p.dark));
+                }
+                self.solid_color.set(None);
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+            Backdrop::Wallpaper(b) => {
+                self.backdrop.SetBrush(b)?;
+                self.live_dark.set(None);
+                self.solid_color.set(None);
+            }
+            Backdrop::Solid => {
+                let brush = {
+                    let mut slot = self.solid_brush.borrow_mut();
+                    match slot.as_ref() {
+                        Some(b) => b.clone(),
+                        None => {
+                            let b = c.CreateColorBrushWithColor(ui_color(p.solid))?;
+                            *slot = Some(b.clone());
+                            b
+                        }
+                    }
+                };
+                if was_kind != 1 {
+                    self.backdrop.SetBrush(&brush)?;
+                    paint_color(&brush, p.solid, Duration::ZERO, false)?;
+                } else if self.solid_color.get() != Some(p.solid) {
+                    paint_color(&brush, p.solid, time, true)?;
+                }
+                self.solid_color.set(Some(p.solid));
+                self.live_dark.set(None);
+            }
         }
-        if let Some(f) = &*self.frost.borrow() {
+        if let Some(f) = self.frost.borrow().clone() {
             let live = matches!(s.backdrop, Backdrop::Live);
-            if live {
-                let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
-                brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
-                f.SetBrush(&brush)?;
+            let fkey = (live, s.shadow_reach.to_bits());
+            if self.frost_state.replace(Some(fkey)) != Some(fkey) {
+                if live {
+                    let src = CompositionEffectSourceParameter::Create(h!("below"))?;
+                    let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                    brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
+                    f.SetBrush(&brush)?;
+                }
+                f.SetIsVisible(live)?;
             }
-            f.SetIsVisible(live)?;
         }
-        // The wallpaper is drawn as if the sprite were the whole screen.
-        let expr = |e: &HSTRING| self.expr(e);
-        if let Backdrop::Wallpaper(_) = s.backdrop {
-            self.backdrop.StopAnimation(h!("Offset"))?;
-            self.backdrop.StopAnimation(h!("Size"))?;
-            self.backdrop.SetOffset(Vector3::default())?;
-            self.backdrop.SetSize(self.rim.Size()?)?;
+        // Re-bind backdrop geometry expressions only when switching between wallpaper and screen-aligned modes.
+        if (was_kind == 2) != (kind == 2) || was_kind == 0 {
+            let expr = |e: &HSTRING| self.expr(e);
+            if kind == 2 {
+                self.backdrop.StopAnimation(h!("Offset"))?;
+                self.backdrop.StopAnimation(h!("Size"))?;
+                self.backdrop.SetOffset(Vector3::default())?;
+                self.backdrop.SetSize(self.rim.Size()?)?;
+            } else {
+                self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+                self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+            }
+        }
+
+        let tint_target = p.tint;
+        let cached_tint = self.tint_stops.borrow().clone();
+        if let Some((top, bot)) = cached_tint {
+            let prev = self.tint_colors.replace(Some(tint_target));
+            if prev != Some(tint_target) {
+                paint_color(&top, tint_target.0, time, prev.is_some())?;
+                paint_color(&bot, tint_target.1, time, prev.is_some())?;
+            }
         } else {
-            self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
-            self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
+            let tint = c.CreateLinearGradientBrush()?;
+            tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            let top = c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(tint_target.0))?;
+            let bot = c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(tint_target.1))?;
+            tint.ColorStops()?.Append(&top)?;
+            tint.ColorStops()?.Append(&bot)?;
+            self.tint.SetBrush(&tint)?;
+            self.tint_stops.replace(Some((top, bot)));
+            self.tint_colors.set(Some(tint_target));
         }
-        let tint = c.CreateLinearGradientBrush()?;
-        tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
-        self.tint.SetBrush(&tint)?;
 
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        let rim_target = (p.rim, p.rim.alpha(p.rim.a * 0.3));
+        let cached_rim = self.rim_stops.borrow().clone();
+        if let Some((top, bot)) = cached_rim {
+            let prev = self.rim_colors.replace(Some(rim_target));
+            if prev != Some(rim_target) {
+                paint_color(&top, rim_target.0, time, prev.is_some())?;
+                paint_color(&bot, rim_target.1, time, prev.is_some())?;
+            }
+        } else {
+            let rim = c.CreateLinearGradientBrush()?;
+            rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            let top = c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(rim_target.0))?;
+            let bot = c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(rim_target.1))?;
+            rim.ColorStops()?.Append(&top)?;
+            rim.ColorStops()?.Append(&bot)?;
+            self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+            self.rim_stops.replace(Some((top, bot)));
+            self.rim_colors.set(Some(rim_target));
+        }
 
-        self.shadow.SetBrush(&s.shadow)?;
-        let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        let r_bits = s.shadow_reach.to_bits();
+        if self.shadow_reach.replace(Some(r_bits)) != Some(r_bits) {
+            self.shadow.SetBrush(&s.shadow)?;
+            let r = s.shadow_reach;
+            let expr = |e: &HSTRING| self.expr(e);
+            self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+            self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
+        }
+        let op = s.shadow_opacity.clamp(0.0, 1.0);
+        if self.shadow_opacity.replace(Some(op)) != Some(op) {
+            fade(&self.shadow, None, op, time, Duration::ZERO)?;
+        }
+        Ok(())
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -358,15 +484,22 @@ impl Glass {
     pub fn anchor(&self) -> (f32, f32) {
         self.anchor.get()
     }
-    /// Fade and scale in from the point nearest its owner.
-    pub fn pop_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
-        self.show()?;
+    /// Fade and scale in from the point nearest its owner, continuing smoothly if interrupted.
+    pub fn pop_in(&self, from: (f32, f32), time: Duration, spring: Option<Spring>, start_scale: f32) -> Result<()> {
+        let was_leaving = self.fade_until.replace(None).is_some();
+        self.visible.set(true);
+        self.root.SetIsVisible(true)?;
         if time.is_zero() {
-            return Ok(());
+            fade(&self.root, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+            return scale(&self.root, None, 1.0, None, Duration::ZERO);
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
-        fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
-        zoom(&self.root, Some(0.93), 1.0, time)
+        fade(&self.root, (!was_leaving).then_some(0.0), 1.0, time, Duration::ZERO)?;
+        let sc = (!was_leaving).then_some(start_scale);
+        match spring {
+            Some(s) => scale(&self.root, sc, 1.0, Some(s), Duration::ZERO),
+            None => zoom(&self.root, sc, 1.0, time),
+        }
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {
@@ -487,4 +620,56 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+fn paint_color(o: &impl Interface, target: Color, time: Duration, animated: bool) -> Result<()> {
+    let o: CompositionObject = o.cast()?;
+    let c = o.Compositor()?;
+    if time.is_zero() && !animated {
+        return Ok(());
+    }
+    let a = c.CreateColorKeyFrameAnimation()?;
+    a.SetInterpolationColorSpace(CompositionColorSpace::RgbLinear)?;
+    let col = ui_color(target);
+    if time.is_zero() {
+        a.InsertKeyFrame(0.0, col)?;
+        a.InsertKeyFrame(1.0, col)?;
+        a.SetDuration(span(Duration::from_millis(1)))?;
+    } else {
+        a.InsertKeyFrameWithEasingFunction(1.0, col, &ease(&c)?)?;
+        a.SetDuration(span(time))?;
+    }
+    o.StartAnimation(h!("Color"), &a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bar_shadow_has_tighter_reach_and_fades_to_zero_at_border() {
+        const {
+            assert!(BAR_SHADOW_REACH < PANEL_SHADOW_REACH / 2.0);
+            assert!(BAR_SHADOW_SCALE < 1.0);
+        }
+        let (reach, corner) = (BAR_SHADOW_REACH, BAR_SHADOW_CORNER);
+        let n = ((reach + corner) * 2.0) as u32 + 2;
+        let px = shadow_pixels(n, reach, corner, 1.0 * BAR_SHADOW_SCALE);
+        // Outer edge pixel alpha must be zero (no hard clipping box leaking onto apps).
+        assert_eq!(px[3], 0);
+        assert_eq!(px[(n as usize / 2) * 4 + 3], 0);
+        // Inside edge (contact shadow) stays non-zero.
+        let center_row = (n as usize / 2) * n as usize;
+        assert!(px[(center_row + reach as usize) * 4 + 3] > 0);
+    }
+
+    #[test]
+    fn unit_shadow_stays_bounded_for_opacity_scaling() {
+        let (reach, corner) = (BAR_SHADOW_REACH, BAR_SHADOW_CORNER);
+        let n = ((reach + corner) * 2.0) as u32 + 2;
+        let px = shadow_pixels(n, reach, corner, 1.0);
+        let max_a = px.as_chunks::<4>().0.iter().map(|p| p[3]).max().unwrap_or(0);
+        assert!(max_a > 0 && max_a <= (0.95 * 255.0) as u8);
+        assert_eq!(px[3], 0);
+    }
 }

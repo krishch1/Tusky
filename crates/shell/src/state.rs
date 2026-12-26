@@ -72,9 +72,15 @@ pub enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
-    General,
     Look,
     Bar,
+    Glass,
+    Icons,
+    Motion,
+    Colors,
+    Adaptive,
+    Profiles,
+    General,
     Home,
     Search,
     Alerts,
@@ -85,7 +91,28 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const STUDIO: [Page; 8] = [Page::Look, Page::Bar, Page::Glass, Page::Icons, Page::Motion, Page::Colors, Page::Adaptive, Page::Profiles];
+    pub const SHELL: [Page; 7] = [Page::General, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds];
+    pub const SYSTEM: [Page; 2] = [Page::Privacy, Page::About];
+    pub const ALL: [Page; 17] = [
+        Page::Look,
+        Page::Bar,
+        Page::Glass,
+        Page::Icons,
+        Page::Motion,
+        Page::Colors,
+        Page::Adaptive,
+        Page::Profiles,
+        Page::General,
+        Page::Home,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +149,9 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    MotionStiffness,
+    MotionDamping,
+    MotionSpeed,
     IconSize,
     IslandGap,
     EdgeMargin,
@@ -395,6 +425,8 @@ pub struct State {
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
+    /// Lazy-loaded thumbnail shown inside Studio's live dock preview; released when settings close.
+    pub studio_wall: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
@@ -476,6 +508,7 @@ impl State {
             github: vec![],
             update: Update::default(),
             wallpaper: None,
+            studio_wall: None,
             wallpapers: vec![],
             recent: vec![],
             timer: None,
