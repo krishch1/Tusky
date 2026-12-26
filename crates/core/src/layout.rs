@@ -44,15 +44,19 @@ pub struct BarMetrics {
 
 impl BarMetrics {
     pub fn new(icon_size: f32, island_gap: f32, edge_margin: f32) -> Self {
+        Self::with_spacing(icon_size, island_gap, edge_margin, ICON_SLOT_PAD, ICON_BAR_PAD)
+    }
+
+    pub fn with_spacing(icon_size: f32, island_gap: f32, edge_margin: f32, icon_spacing: f32, padding: f32) -> Self {
         let icon = clamp_step(icon_size, ICON_SIZE_RANGE, DEFAULT_ICON_SIZE);
         let gap = clamp_step(island_gap, ISLAND_GAP_RANGE, DEFAULT_ISLAND_GAP);
         let margin = clamp_step(edge_margin, EDGE_MARGIN_RANGE, DEFAULT_EDGE_MARGIN);
-        let bar_h = (icon + ICON_BAR_PAD).max(BASE_BAR_H);
+        let bar_h = icon.max(BASE_BAR_H - ICON_BAR_PAD) + padding;
         let pill_h = bar_h + PILL_EXTRA_H;
         let reach = pill_h + margin;
         Self {
             icon,
-            slot: icon + ICON_SLOT_PAD,
+            slot: icon + icon_spacing,
             bar_h,
             pill_h,
             gap,

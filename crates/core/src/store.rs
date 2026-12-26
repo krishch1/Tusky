@@ -4,6 +4,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The text of a file, or `None` if there is no such file. What the program cannot read it would
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
@@ -48,13 +49,45 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
-    let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(bytes)?;
-    // Or a power cut could leave the new name with nothing behind it.
-    f.sync_all()?;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (tmp, mut f) = loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".tusky-{}-{id}.tmp", std::process::id()));
+        match std::fs::File::create_new(&tmp) {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    };
+    let flushed = f.write_all(bytes).and_then(|()| f.sync_all());
     drop(f);
-    std::fs::rename(&tmp, path)
+    let replaced = flushed.and_then(|()| std::fs::rename(&tmp, path));
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    replaced
+}
+
+#[cfg(test)]
+mod atomic_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_saves_do_not_share_a_temporary_file() {
+        let path = std::env::temp_dir().join(format!("tusky-atomic-test-{}.toml", std::process::id()));
+        write_atomic(&path, b"original").unwrap();
+        let a = vec![b'a'; 32_768];
+        let b = vec![b'b'; 32_768];
+        let (x, y) = std::thread::scope(|s| {
+            let x = s.spawn(|| write_atomic(&path, &a));
+            let y = s.spawn(|| write_atomic(&path, &b));
+            (x.join().unwrap(), y.join().unwrap())
+        });
+        assert!(x.is_ok() || y.is_ok());
+        let actual = std::fs::read(&path).unwrap();
+        assert!(actual == a || actual == b);
+        std::fs::remove_file(&path).unwrap();
+    }
 }
 
 /// A timer that outlives a restart of the program.

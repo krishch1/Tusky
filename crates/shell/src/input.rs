@@ -11,7 +11,7 @@ use crate::win::{self, Button, Ev};
 use smooth_core::config::Island;
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
+use smooth_core::layout::move_item;
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -125,6 +125,7 @@ impl App {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.screens[n].magnify(None, self.motion);
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
@@ -216,11 +217,13 @@ impl App {
         let win = self.screens[n].input;
         let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
+        let apps = Slot::Bar(Island::Apps);
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
+        if over_apps {
+            let enabled = self.st.cfg.bar.magnify && !self.motion.reduced && self.screens[n].surface(apps).is_some_and(|s| s.what == What::Island(Island::Apps));
+            self.screens[n].magnify(at.filter(|_| enabled).map(|(x, _)| x), self.motion);
+        }
         if hit == self.hover {
-            if let (true, Some((x, _))) = (over_apps, at) {
-                self.screens[n].lens_to(x, self.motion);
-            }
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
@@ -240,9 +243,6 @@ impl App {
             let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.hover(cx, place));
             if let (Slot::Bar(i), true) = (slot, was.is_none_or(|w| (w.0, w.1) != (win, slot))) {
                 self.screens[n].lift(&self.st, i, true, self.motion);
-            }
-            if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at.map(|a| a.0), self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -361,6 +361,7 @@ impl App {
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
+                self.st.studio.drag(matches!(self.panel(), Some(What::Settings(_))));
                 self.slide(s, r, thick, x);
                 Grab::Slide(s.clone(), r, thick)
             }
@@ -415,6 +416,7 @@ impl App {
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
+                self.st.studio.drag(true);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
@@ -454,6 +456,7 @@ impl App {
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Island(..) => {
+                self.st.studio.drag(false);
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
@@ -482,6 +485,7 @@ impl App {
                 }
             }
             Grab::Island(..) => {
+                self.st.studio.drag(false);
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
@@ -534,9 +538,11 @@ impl App {
             Slide::IconSize => self.set(|c| c.bar.icon_size = smooth_core::layout::from_slider(v, smooth_core::layout::ICON_SIZE_RANGE)),
             Slide::IslandGap => self.set(|c| c.bar.island_gap = smooth_core::layout::from_slider(v, smooth_core::layout::ISLAND_GAP_RANGE)),
             Slide::EdgeMargin => self.set(|c| c.bar.edge_margin = smooth_core::layout::from_slider(v, smooth_core::layout::EDGE_MARGIN_RANGE)),
+            Slide::Studio(value) => self.set(|c| value.set(c, smooth_core::layout::from_slider(v, value.range()))),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
+        self.st.studio.drag(false);
         match s {
             // A song is moved once, when the finger lifts.
             Slide::Seek => {
@@ -544,7 +550,7 @@ impl App {
                     let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
                 }
             }
-            Slide::IconSize | Slide::EdgeMargin => {
+            Slide::IconSize | Slide::EdgeMargin | Slide::Studio(smooth_core::config::StudioValue::Padding) => {
                 self.cancel(Tick::Reserve);
                 self.reserve();
             }
@@ -554,23 +560,26 @@ impl App {
 
     fn drag_app(&mut self, n: usize, x: f32) {
         let Grab::App(id, _) = &self.grab else { return };
-        let id = id.clone();
         let scale = self.screens[n].scale;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
-            s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
+            if s.page.held.as_ref() != Some(id) {
+                s.page.held = Some(id.clone());
+            }
+            s.page.carry(id, x - s.rect.x, scale)
         });
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
-        let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
-        if to != from {
-            let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
-            if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
-                move_item(&mut self.st.order, a, b);
-                self.windows();
-            }
+        let spots = &s.page.out.spots;
+        let Some(from) = spots.iter().position(|p| p.drag.as_ref() == Some(id)) else { return };
+        let x = x - s.rect.x;
+        let next = spots[from + 1..].iter().rev().find(|p| p.drag.is_some() && x > p.r.cx()).or_else(|| spots[..from].iter().find(|p| p.drag.is_some() && x < p.r.cx()));
+        let Some(other) = next.and_then(|p| p.drag.as_deref()) else { return };
+        let order = |k| self.st.order.iter().position(|o| o == k);
+        let task = |k| self.st.tasks.iter().position(|t| t.id == k);
+        if let (Some(a), Some(b), Some(old), Some(new)) = (order(id.as_str()), order(other), task(id.as_str()), task(other)) {
+            move_item(&mut self.st.order, a, b);
+            move_item(&mut self.st.tasks, old, new);
+            self.dirty |= topic::APPS;
         }
     }
     fn drop_app(&mut self, n: usize, _id: &str) {
@@ -735,6 +744,14 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
+        if ctrl && !menu && self.st.field.is_none() && matches!(self.panel(), Some(What::Settings(_))) {
+            use crate::studio::History;
+            match k {
+                VK_Z => return self.studio_history(if shift { History::Redo } else { History::Undo }),
+                VK_Y => return self.studio_history(History::Redo),
+                _ => {}
+            }
+        }
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),

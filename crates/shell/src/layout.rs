@@ -14,7 +14,7 @@ pub const MARGIN: f32 = DEFAULT_EDGE_MARGIN;
 /// auto-hide, and reserved taskbar space.
 pub fn metrics(st: &State) -> BarMetrics {
     let b = &st.cfg.bar;
-    BarMetrics::new(b.icon_size, b.island_gap, b.edge_margin)
+    BarMetrics::with_spacing(b.icon_size, b.island_gap, b.edge_margin, b.icon_spacing, b.padding)
 }
 
 /// Islands currently eligible to appear on the bar, respecting `split_status` and live sensors.

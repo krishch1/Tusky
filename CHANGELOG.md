@@ -2,6 +2,28 @@
 
 The section matching each tag becomes the GitHub release notes and what Tusky shows before updating, written in plain language.
 
+## 0.2.0
+
+Major update adding **Motion 2.0**, the redesigned **Tusky Studio**, advanced glass and layout customization, named appearance profiles with undo/redo, and tighter memory and responsiveness across the dock.
+
+### New
+
+- **Motion 2.0:** Five spring presets (`Fluid`, `Snappy`, `Elastic`, `Cinematic`, `Minimal`) with bounded stiffness, damping, and speed tuning, analytical interruption continuity, reduced-motion instant snapping, and Polish localization.
+- **Dock & panel motion:** Quintic distance-based magnification falloff, direct scalar lens tracking while sweeping across icons, preset-tuned hover/press feedback and launch bounce, non-overshooting panel contraction, clamped animated corner radii, interruptible pop-in/pop-out transitions, and smooth Dark/Light page crossfades.
+- **Tusky Studio:** Redesigned `920 × 660` native settings interface grouped into Studio (`Appearance`, `Layout`, `Glass`, `Icons`, `Motion`, `Colors`, `Adaptive Themes`, `Profiles`), Shell, and System sections with a live dock preview using native bar rendering, refined hairline controls, and DPI-adaptive sidebar sizing.
+- **Advanced customization:** Extra blur, saturation, material opacity, rim strength, shadow softness/intensity/elevation, corner rounding, vertical padding, icon spacing, magnification intensity, running-indicator toggle, and foreground/border color swatches with automatic contrast blending and per-group resets.
+- **Profiles & history:** Save, load, rename, and delete named profiles plus versioned `.tusky-profile` import/export (atomic writes, size-limited validation, personal pins and feeds excluded). Undo and redo cover appearance changes, presets, profile loads, and resets.
+
+### Better
+
+- Out-of-process file picker (`--studio-picker`) releases Windows shell dialog and GDI caches immediately after import/export.
+- Shared compositor backdrop brushes, reused wallpaper and unit-strength shadow textures (animating opacity instead of rebuilding bitmaps), coalesced 42 ms drag paints, and lazy scroll-strip cleanup keep steady-state idle RAM well under 85 MiB.
+- Retains WARP-first Direct3D 11 rendering (with hardware fallback) after Windows measurements showed lower idle memory and handle count with matching 120 Hz DWM frame pacing.
+
+### Credits
+
+- Based on [Smooth](https://github.com/fursonek/smooth) (`0.4.1`), licensed under GPL-3.0-only.
+
 ## 0.1.1
 
 ### Fixed

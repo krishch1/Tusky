@@ -31,10 +31,34 @@ pub fn span(d: Duration) -> TimeSpan {
 #[derive(Clone)]
 pub enum Backdrop {
     /// What is behind the window, blurred live by the compositor.
-    Live,
+    Live(CompositionBrush),
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
     Solid,
+}
+
+impl Backdrop {
+    pub fn live(gfx: &Gfx, blur: f32, saturation: f32) -> Result<Self> {
+        let source = gfx.compositor.CreateHostBackdropBrush()?.cast()?;
+        Self::filter(gfx, &source, blur, saturation).map(Self::Live)
+    }
+
+    pub fn wallpaper(gfx: &Gfx, source: &CompositionBrush, blur: f32, saturation: f32) -> Result<Self> {
+        Self::filter(gfx, source, blur, saturation).map(Self::Wallpaper)
+    }
+
+    fn filter(gfx: &Gfx, source: &CompositionBrush, blur: f32, saturation: f32) -> Result<CompositionBrush> {
+        if blur == 0.0 && saturation == 1.0 {
+            return Ok(source.clone());
+        }
+        let c = &gfx.compositor;
+        let input = CompositionEffectSourceParameter::Create(h!("behind"))?;
+        let input = if blur > 0.0 { Effect::blur(input.cast()?, blur).cast()? } else { input.cast()? };
+        let fx = Effect::saturation(input, saturation);
+        let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+        brush.SetSourceParameter(h!("behind"), source)?;
+        brush.cast()
+    }
 }
 
 pub struct GlassStyle {
@@ -42,6 +66,8 @@ pub struct GlassStyle {
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
     pub shadow_opacity: f32,
+    pub shadow_offset: f32,
+    pub opacity: f32,
 }
 
 /// Default shadow parameters for floating panels and compact bar islands.
@@ -52,19 +78,15 @@ pub const BAR_SHADOW_CORNER: f32 = 18.0;
 pub const BAR_SHADOW_SCALE: f32 = 0.65;
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        Self::with_shadow(gfx, backdrop, scale, strength, PANEL_SHADOW_REACH, PANEL_SHADOW_CORNER)
+    pub fn new(gfx: &Rc<Gfx>, scale: f32, softness: f32) -> Result<GlassStyle> {
+        Self::with_shadow(gfx, scale, softness, PANEL_SHADOW_REACH, PANEL_SHADOW_CORNER)
     }
     /// Tighter contact shadow for bar islands so halos do not bleed far over active apps.
-    pub fn bar(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        Self::with_shadow(gfx, backdrop, scale, strength * BAR_SHADOW_SCALE, BAR_SHADOW_REACH, BAR_SHADOW_CORNER)
+    pub fn bar(gfx: &Rc<Gfx>, scale: f32, softness: f32) -> Result<GlassStyle> {
+        Self::with_shadow(gfx, scale, softness, BAR_SHADOW_REACH, BAR_SHADOW_CORNER)
     }
-    /// Reuse an existing shadow texture while updating backdrop mode or shadow opacity.
-    pub fn with_backdrop(&self, backdrop: Backdrop, shadow_opacity: f32) -> GlassStyle {
-        GlassStyle { backdrop, shadow: self.shadow.clone(), shadow_reach: self.shadow_reach, shadow_opacity }
-    }
-    fn with_shadow(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, reach_u: f32, corner_u: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((reach_u * scale).round(), (corner_u * scale).round());
+    fn with_shadow(gfx: &Rc<Gfx>, scale: f32, softness: f32, reach_u: f32, corner_u: f32) -> Result<GlassStyle> {
+        let (reach, corner) = ((reach_u * scale * softness).round().max(1.0), (corner_u * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
         // Bake at unit strength so dark/light transitions animate shadow.Opacity without rebuilding bitmaps.
@@ -75,7 +97,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, shadow_opacity: strength.clamp(0.0, 1.0) })
+        Ok(GlassStyle { backdrop: Backdrop::Solid, shadow: nine, shadow_reach: reach, shadow_opacity: 1.0, shadow_offset: 0.0, opacity: 1.0 })
     }
 }
 
@@ -134,9 +156,10 @@ pub struct Glass {
     solid_brush: RefCell<Option<CompositionColorBrush>>,
     solid_color: Cell<Option<Color>>,
     backdrop_kind: Cell<u8>,
-    live_dark: Cell<Option<bool>>,
-    frost_state: Cell<Option<(bool, u32)>>,
-    shadow_reach: Cell<Option<u32>>,
+    backdrop_brush: RefCell<Option<CompositionBrush>>,
+    backdrop_opacity: Cell<Option<f32>>,
+    frost_state: Cell<Option<bool>>,
+    shadow_geometry: Cell<Option<(f32, f32)>>,
     shadow_opacity: Cell<Option<f32>>,
 }
 
@@ -220,9 +243,10 @@ impl Glass {
             solid_brush: RefCell::new(None),
             solid_color: Cell::new(None),
             backdrop_kind: Cell::new(0),
-            live_dark: Cell::new(None),
+            backdrop_brush: RefCell::new(None),
+            backdrop_opacity: Cell::new(None),
             frost_state: Cell::new(None),
-            shadow_reach: Cell::new(None),
+            shadow_geometry: Cell::new(None),
             shadow_opacity: Cell::new(None),
         })
     }
@@ -255,25 +279,16 @@ impl Glass {
         let kind: u8 = match &s.backdrop {
             Backdrop::Solid => 1,
             Backdrop::Wallpaper(_) => 2,
-            Backdrop::Live => 3,
+            Backdrop::Live(_) => 3,
         };
         let was_kind = self.backdrop_kind.replace(kind);
         match &s.backdrop {
-            Backdrop::Live => {
-                if was_kind != 3 || self.live_dark.get() != Some(p.dark) {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &c.CreateHostBackdropBrush()?)?;
-                    self.backdrop.SetBrush(&brush)?;
-                    self.live_dark.set(Some(p.dark));
+            Backdrop::Live(b) | Backdrop::Wallpaper(b) => {
+                let mut cached = self.backdrop_brush.borrow_mut();
+                if cached.as_ref() != Some(b) {
+                    self.backdrop.SetBrush(b)?;
+                    *cached = Some(b.clone());
                 }
-                self.solid_color.set(None);
-            }
-            Backdrop::Wallpaper(b) => {
-                self.backdrop.SetBrush(b)?;
-                self.live_dark.set(None);
                 self.solid_color.set(None);
             }
             Backdrop::Solid => {
@@ -295,16 +310,18 @@ impl Glass {
                     paint_color(&brush, p.solid, time, true)?;
                 }
                 self.solid_color.set(Some(p.solid));
-                self.live_dark.set(None);
+                self.backdrop_brush.borrow_mut().take();
             }
         }
+        if self.backdrop_opacity.replace(Some(s.opacity)) != Some(s.opacity) {
+            self.backdrop.SetOpacity(s.opacity)?;
+        }
         if let Some(f) = self.frost.borrow().clone() {
-            let live = matches!(s.backdrop, Backdrop::Live);
-            let fkey = (live, s.shadow_reach.to_bits());
-            if self.frost_state.replace(Some(fkey)) != Some(fkey) {
+            let live = matches!(s.backdrop, Backdrop::Live(_));
+            if self.frost_state.replace(Some(live)) != Some(live) {
                 if live {
                     let src = CompositionEffectSourceParameter::Create(h!("below"))?;
-                    let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, s.shadow_reach * 0.6))?.CreateBrush()?;
+                    let brush = c.CreateEffectFactory(&Effect::blur(src.cast::<IGraphicsEffectSource>()?, PANEL_SHADOW_REACH * 0.6))?.CreateBrush()?;
                     brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                     f.SetBrush(&brush)?;
                 }
@@ -325,7 +342,7 @@ impl Glass {
             }
         }
 
-        let tint_target = p.tint;
+        let tint_target = (p.tint.0.alpha(p.tint.0.a * s.opacity), p.tint.1.alpha(p.tint.1.a * s.opacity));
         let cached_tint = self.tint_stops.borrow().clone();
         if let Some((top, bot)) = cached_tint {
             let prev = self.tint_colors.replace(Some(tint_target));
@@ -367,12 +384,15 @@ impl Glass {
             self.rim_colors.set(Some(rim_target));
         }
 
-        let r_bits = s.shadow_reach.to_bits();
-        if self.shadow_reach.replace(Some(r_bits)) != Some(r_bits) {
+        let geometry = (s.shadow_reach, s.shadow_offset);
+        let previous = self.shadow_geometry.replace(Some(geometry));
+        if previous.is_none() || self.shadow.Brush()? != s.shadow.cast::<CompositionBrush>()? {
             self.shadow.SetBrush(&s.shadow)?;
+        }
+        if previous != Some(geometry) {
             let r = s.shadow_reach;
             let expr = |e: &HSTRING| self.expr(e);
-            self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+            self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", s.shadow_offset)))?)?;
             self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
         }
         let op = s.shadow_opacity.clamp(0.0, 1.0);
@@ -493,7 +513,9 @@ impl Glass {
             fade(&self.root, None, 1.0, Duration::ZERO, Duration::ZERO)?;
             return scale(&self.root, None, 1.0, None, Duration::ZERO);
         }
-        self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
+        if !was_leaving {
+            self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
+        }
         fade(&self.root, (!was_leaving).then_some(0.0), 1.0, time, Duration::ZERO)?;
         let sc = (!was_leaving).then_some(start_scale);
         match spring {

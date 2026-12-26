@@ -3,12 +3,12 @@
 use crate::gfx::{Gfx, Layer};
 use crate::glass::{fade, go, put, span, ui_color};
 use crate::painter::TextStyle;
-use smooth_motion::Spring;
+use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
@@ -40,7 +40,8 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
 pub struct Frame {
     pub visual: ShapeVisual,
     geo: CompositionRoundedRectangleGeometry,
-    shape: CompositionSpriteShape,
+    brush: CompositionColorBrush,
+    color: Cell<Color>,
     line: f32,
     at: Cell<Option<Rect>>,
 }
@@ -54,21 +55,22 @@ impl Frame {
         visual.SetOpacity(0.0)?;
         let geo = c.CreateRoundedRectangleGeometry()?;
         let shape = c.CreateSpriteShapeWithGeometry(&geo)?;
+        let brush = c.CreateColorBrushWithColor(ui_color(col))?;
         if line > 0.0 {
             shape.SetStrokeThickness(line)?;
+            shape.SetStrokeBrush(&brush)?;
+        } else {
+            shape.SetFillBrush(&brush)?;
         }
         visual.Shapes()?.Append(&shape)?;
-        let f = Frame { visual, geo, shape, line, at: Cell::new(None) };
-        f.color(gfx, col)?;
-        Ok(f)
+        Ok(Frame { visual, geo, brush, color: Cell::new(col), line, at: Cell::new(None) })
     }
-    pub fn color(&self, gfx: &Gfx, col: Color) -> Result<()> {
-        let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
-        if self.line > 0.0 {
-            self.shape.SetStrokeBrush(&b)
-        } else {
-            self.shape.SetFillBrush(&b)
+    pub fn color(&self, col: Color) -> Result<()> {
+        if self.color.get() != col {
+            self.brush.SetColor(ui_color(col))?;
+            self.color.set(col);
         }
+        Ok(())
     }
     pub fn at(&self) -> Option<Rect> {
         self.at.get()
@@ -276,36 +278,46 @@ impl Caret {
 
 /// How far the pointer reaches: icons near it grow. One per bar.
 pub struct Lens {
-    pub props: CompositionPropertySet,
-    active: std::cell::Cell<bool>,
+    props: CompositionPropertySet,
+    x: Cell<f32>,
+    strength: RefCell<Animated>,
 }
 impl Lens {
     pub fn new(gfx: &Gfx) -> Result<Lens> {
         let props = gfx.compositor.CreatePropertySet()?;
         props.InsertScalar(h!("x"), 0.0)?;
         props.InsertScalar(h!("k"), 0.0)?;
-        Ok(Lens { props, active: std::cell::Cell::new(false) })
+        Ok(Lens { props, x: Cell::new(0.0), strength: RefCell::new(Animated::new(0.0)) })
     }
     /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times
     /// with a C2-continuous quintic falloff across neighboring icons.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
+    pub fn attach(&self, v: &Visual, page: &ContainerVisual, reach: f32, max: f32) -> Result<()> {
         let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
+        let near = "Max(0, 1 - Abs(p.Offset.X + this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
         let falloff = format!("{near} * {near} * {near} * ({near} * ({near} * 6 - 15) + 10)");
-        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {falloff}, 1 + l.k * m * {falloff}, 1)")))?;
+        let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1, 1, 1) + Vector3(1, 1, 0) * (Clamp(l.k, 0, 1) * m * {falloff})")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
+        e.SetReferenceParameter(h!("p"), page)?;
         e.SetScalarParameter(h!("r"), reach.max(1.0))?;
         e.SetScalarParameter(h!("m"), (max - 1.0).max(0.0))?;
         v.StartAnimation(h!("Scale"), &e)
     }
-    /// Track pointer position; snaps on initial entry, spring-tracks while active.
-    pub fn follow(&self, x: f32, spring: Option<Spring>) -> Result<()> {
-        let on = spring.filter(|_| self.active.get());
-        go(&self.props, h!("x"), None, x, on, Duration::ZERO)
+    /// Publish the latest pointer position in overlay pixels for the live falloff expression.
+    pub fn follow(&self, x: f32) -> Result<()> {
+        if self.x.get() != x {
+            self.props.InsertScalar(h!("x"), x)?;
+            self.x.set(x);
+        }
+        Ok(())
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
-    pub fn strength(&self, k: f32, spring: Option<Spring>) -> Result<()> {
-        self.active.set(k > 0.5);
-        go(&self.props, h!("k"), None, k.clamp(0.0, 1.0), spring, Duration::ZERO)
+    pub fn strength(&self, active: bool, spring: Option<Spring>) -> Result<()> {
+        let target = if active { 1.0 } else { 0.0 };
+        let now = Instant::now();
+        let mut strength = self.strength.borrow_mut();
+        if strength.target() == target && (spring.is_some() || strength.settled(now)) {
+            return Ok(());
+        }
+        crate::glass::drive(&self.props.Compositor()?, &self.props, h!("k"), &mut strength, target, spring, now)
     }
 }

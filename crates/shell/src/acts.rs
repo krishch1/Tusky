@@ -32,6 +32,8 @@ impl App {
         }
         match a {
             Act::None | Act::Slide(_) => {}
+            Act::StudioHistory(action) => self.studio_history(action),
+            Act::Profile(action) => self.profile_action(action),
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
@@ -562,7 +564,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::ProfileName => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.

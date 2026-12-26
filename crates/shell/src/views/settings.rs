@@ -2,6 +2,7 @@
 use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
+use crate::studio::{History, ProfileAction};
 use crate::ui::*;
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::*;
@@ -14,17 +15,17 @@ use std::rc::Rc;
 
 pub const W: f32 = 920.0;
 pub const H: f32 = 660.0;
-const NAV: f32 = 228.0;
+pub const NAV: f32 = 228.0;
 const PREVIEW_H: f32 = 96.0;
 
 fn page(p: Page) -> (char, &'static str, &'static str) {
     match p {
         Page::Look => (g::BRUSH, tr("Appearance"), tr("Theme, typeface and scale")),
         Page::Bar => (g::APPS, tr("Layout"), tr("Placement, spacing and bar islands")),
-        Page::Glass => (g::LAYER, tr("Glass"), tr("Backdrop material and tint opacity")),
-        Page::Icons => (g::WINDOW, tr("Icons"), tr("Magnification, labels and hidden apps")),
+        Page::Glass => (g::LAYER, tr("Glass"), tr("Backdrop, rim and shadows")),
+        Page::Icons => (g::WINDOW, tr("Icons"), tr("Size, magnification and indicators")),
         Page::Motion => (g::SPEED, tr("Motion"), tr("Presets, physics tuning and text motion")),
-        Page::Colors => (g::PICKER, tr("Colors"), tr("Accent colour")),
+        Page::Colors => (g::PICKER, tr("Colors"), tr("Accent, text and borders")),
         Page::Adaptive => (g::SUN, tr("Adaptive Themes"), tr("System theme sync and dynamic palettes")),
         Page::Profiles => (g::STASH, tr("Profiles"), tr("Saved bar and appearance presets")),
         Page::General => (g::SETTINGS, tr("General"), tr("Language, clock and Windows integration")),
@@ -51,9 +52,17 @@ fn nav_row_h(avail_h: f32) -> f32 {
 }
 
 pub fn draw(ui: &mut Ui, p: Page) {
+    let mut area = ui.p.area();
+    draw_rail(ui, p, area.cut_left(NAV));
+    draw_header(ui, p, area);
+}
+
+pub fn header_height(p: Page) -> f32 {
+    74.0 + if is_studio(p) { PREVIEW_H + 10.0 } else { 0.0 }
+}
+
+pub fn draw_rail(ui: &mut Ui, p: Page, rail: Rect) {
     let c = ui.c;
-    let mut a = ui.p.area();
-    let rail = a.cut_left(NAV);
     // Recessed sidebar tonal surface for clear navigation hierarchy.
     ui.p.fill(rail, 0.0, c.well.alpha(c.well.a * 0.55));
     let mut nav = rail.inset(12.0, 12.0);
@@ -93,11 +102,23 @@ pub fn draw(ui: &mut Ui, p: Page) {
         }
     }
 
-    ui.p.fill(rect(a.x, a.y + 12.0, 1.0, a.h - 24.0), 0.0, c.line);
-    let mut a = a.inset(26.0, 16.0);
+    ui.p.fill(rect(rail.right() - 1.0, rail.y + 12.0, 1.0, rail.h - 24.0), 0.0, c.line);
+}
+
+pub fn draw_header(ui: &mut Ui, p: Page, area: Rect) {
+    let c = ui.c;
+    let mut a = area.inset(26.0, 16.0);
     let (_, title, subtitle) = page(p);
     let mut head = a.cut_top(48.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    if is_studio(p) {
+        if ui.st.studio.can_redo() {
+            ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::RIGHT, tr("Redo customization"), Act::StudioHistory(History::Redo));
+        }
+        if ui.st.studio.can_undo() {
+            ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::BACK, tr("Undo customization"), Act::StudioHistory(History::Undo));
+        }
+    }
     ui.text(title, head.cut_top(26.0), 20.0, 600, c.text);
     ui.text(subtitle, head, 12.5, 400, c.dim);
     a.cut_top(10.0);
@@ -123,21 +144,17 @@ fn draw_preview(ui: &mut Ui, stage: Rect) {
     let st = ui.st;
     let cfg = &st.cfg;
     let c = ui.c;
+    let solid = cfg.look.glass == Glass::Solid || !st.look.transparency;
     // Stage backdrop reflecting glass mode (lazy-loaded thumbnail when available, gradient fallback otherwise).
-    match cfg.look.glass {
-        smooth_core::config::Glass::Solid => {
-            ui.p.fill(stage, 16.0, c.well);
-        }
-        _ => {
-            if let Some(wall) = &st.studio_wall {
-                ui.p.image(wall, stage, 16.0, 1.0);
-                let dim = if c.dark { rgb(0x0c0c12).alpha(0.32) } else { Color::WHITE.alpha(0.18) };
-                ui.p.fill(stage, 16.0, dim);
-            } else {
-                let stops = if c.dark { [(0.0, rgb(0x28304d)), (0.55, rgb(0x4b3b5c)), (1.0, rgb(0x6b4560))] } else { [(0.0, rgb(0x9fb4e0)), (0.55, rgb(0xcab6d4)), (1.0, rgb(0xdfb2c3))] };
-                ui.p.fill_gradient(stage, 16.0, &stops, true);
-            }
-        }
+    if solid {
+        ui.p.fill(stage, 16.0, c.well);
+    } else if let Some(wall) = &st.studio_wall {
+        ui.p.image(wall, stage, 16.0, 1.0);
+        let dim = if c.dark { rgb(0x0c0c12).alpha(0.32) } else { Color::WHITE.alpha(0.18) };
+        ui.p.fill(stage, 16.0, dim);
+    } else {
+        let stops = if c.dark { [(0.0, rgb(0x28304d)), (0.55, rgb(0x4b3b5c)), (1.0, rgb(0x6b4560))] } else { [(0.0, rgb(0x9fb4e0)), (0.55, rgb(0xcab6d4)), (1.0, rgb(0xdfb2c3))] };
+        ui.p.fill_gradient(stage, 16.0, &stops, true);
     }
     ui.p.stroke(stage, 16.0, 1.0, c.line);
 
@@ -148,168 +165,56 @@ fn draw_preview(ui: &mut Ui, stage: Rect) {
         Hide::Never => format!("{} · {}", tr("Live preview"), tr("Bottom")),
         _ => format!("{} · {}", tr("Live preview"), tr("Auto-hide")),
     };
-    let badge_fg = if cfg.look.glass == smooth_core::config::Glass::Solid { c.dim } else { Color::WHITE.alpha(0.88) };
-    let badge_bg = if cfg.look.glass == smooth_core::config::Glass::Solid { c.card } else { rgb(0x101018).alpha(0.45) };
+    let badge_fg = if solid { c.dim } else { Color::WHITE.alpha(0.88) };
+    let badge_bg = if solid { c.card } else { rgb(0x101018).alpha(0.45) };
     let bw = ui.p.measure(&mode_label, 10.5, 600) + 16.0;
     let br = rect(stage.x + 12.0, badge_y, bw, 16.0);
     ui.p.fill(br, 8.0, badge_bg);
     ui.center(&mode_label, br, 10.5, 600, badge_fg);
 
     let m = crate::layout::metrics(st);
-    let edge_px = (m.margin * 0.52).clamp(2.0, 18.0);
-    let bar_h = (m.bar_h * 0.62).clamp(24.0, 32.0);
-    let bar_y = if top_edge { stage.y + edge_px } else { stage.bottom() - edge_px - bar_h };
-    let gap = (m.gap * 0.65).clamp(2.0, 12.0);
-    let inner_w = stage.w - 28.0;
-
-    let items = preview_items(st, bar_h);
-    let zone_w = |z: Zone| -> f32 {
-        let count = items.iter().filter(|x| x.0 == z).count();
-        if count == 0 {
-            0.0
-        } else {
-            items.iter().filter(|x| x.0 == z).map(|x| x.2).sum::<f32>() + gap * (count - 1) as f32
-        }
-    };
-    let (lw, cw, rw) = (zone_w(Zone::Left), zone_w(Zone::Center), zone_w(Zone::Right));
-    let total = lw + cw + rw + if lw > 0.0 && cw > 0.0 { gap * 2.0 } else { 0.0 } + if rw > 0.0 && cw > 0.0 { gap * 2.0 } else { 0.0 };
-    let scale = if total > inner_w && total > 0.0 { inner_w / total } else { 1.0 };
-
-    let g = gap * scale;
-    let mut draw_zone = |z: Zone, start_x: f32| {
-        let mut x = start_x;
-        for (_, kind, raw_w) in items.iter().filter(|it| it.0 == z) {
-            let w = raw_w * scale;
-            let r = rect(x, bar_y, w, bar_h);
-            draw_preview_island(ui, r, *kind, scale);
-            x += w + g;
-        }
-    };
-    let (l_sum, c_sum, r_sum) = (lw * scale, cw * scale, rw * scale);
-    let cx = stage.cx() - c_sum / 2.0;
-    let left_start = (stage.x + 14.0).min((cx - g * 1.5 - l_sum).max(stage.x + 14.0));
-    let right_start = (stage.right() - 14.0 - r_sum).max(cx + c_sum + g * 1.5);
-    draw_zone(Zone::Left, left_start);
-    draw_zone(
-        Zone::Center,
-        if l_sum == 0.0 && r_sum == 0.0 { cx } else { cx.max(left_start + l_sum + if l_sum > 0.0 { g } else { 0.0 }).min(right_start - c_sum - if r_sum > 0.0 { g } else { 0.0 }) },
-    );
-    draw_zone(Zone::Right, right_start);
-}
-
-fn preview_items(st: &State, bar_h: f32) -> Vec<(Zone, Island, f32)> {
-    let icon_k = (st.cfg.bar.icon_size / smooth_core::layout::DEFAULT_ICON_SIZE).clamp(0.75, 1.3);
-    let width_of = |i: Island| -> f32 {
-        match i {
-            Island::Apps => 22.0 + 5.0 * (17.5 * icon_k),
-            Island::Pill => 58.0,
-            Island::Status => 104.0,
-            Island::Clock => 48.0,
-            Island::Battery => 42.0,
-            Island::Connection => 26.0,
-            Island::Volume => 26.0,
-            Island::Weather => 42.0,
-            Island::Cpu | Island::Memory | Island::Disk | Island::Network => 46.0,
-            Island::Ai | Island::Github | Island::ScreenTime => 36.0,
-            Island::Wallpaper => bar_h,
-        }
-    };
-    let mut out = Vec::new();
-    for &i in &st.cfg.bar.order {
-        if i.is_split_status() && !st.cfg.bar.split_status {
-            continue;
-        }
-        if i == Island::Status && st.cfg.bar.split_status {
-            continue;
-        }
-        out.push((st.cfg.bar.zone(i), i, width_of(i)));
-    }
-    out
-}
-
-fn draw_preview_island(ui: &mut Ui, r: Rect, i: Island, scale: f32) {
-    let c = ui.c;
-    let q = (r.h / 2.0).min(16.0);
-    // Subtle contact shadow + real tint gradient + 1px rim hairline.
-    ui.p.fill(rect(r.x, r.y + 1.5, r.w, r.h), q, Color::BLACK.alpha(if c.dark { 0.28 } else { 0.12 }));
-    ui.p.fill_gradient(r, q, &[(0.0, c.tint.0), (1.0, c.tint.1)], false);
-    ui.p.stroke(r, q, 1.0, c.rim);
-    let fg = c.text;
-    match i {
-        Island::Apps => {
-            let sq = (12.5 * (ui.st.cfg.bar.icon_size / smooth_core::layout::DEFAULT_ICON_SIZE).clamp(0.8, 1.2) * scale).min(r.h - 10.0);
-            let step = sq + 4.0 * scale;
-            let total = sq * 5.0 + 4.0 * 4.0 * scale;
-            let mut x = r.cx() - total / 2.0;
-            let tiles = [c.accent, rgb(0xe0af68), rgb(0x73daca), rgb(0xf7768e), rgb(0xbb9af7)];
-            let loaded: Vec<_> = ui.st.tasks.iter().filter_map(|t| ui.st.icons.borrow().get(&t.id).cloned().flatten()).take(4).collect();
-            for idx in 0..5 {
-                let box_r = rect(x, r.cy() - sq / 2.0, sq, sq);
-                if box_r.right() > r.right() - 5.0 * scale {
-                    break;
-                }
-                if idx == 0 {
-                    mark(ui, box_r);
-                } else if let Some(bmp) = loaded.get(idx - 1) {
-                    ui.p.image(bmp, box_r, sq * 0.25, 1.0);
-                } else {
-                    ui.p.fill(box_r, sq * 0.26, tiles[idx % tiles.len()]);
-                }
-                if idx == 4 {
-                    ui.p.fill(rect(box_r.cx() - 4.0 * scale, r.bottom() - 4.0, 8.0 * scale, 2.0), 1.0, c.accent);
-                }
-                x += step;
+    let mut ctx = ui.ctx;
+    let places = crate::layout::islands(st, ui.p.shared(), &mut ctx, None);
+    let height = places.iter().map(|(_, r)| r.h).fold(m.bar_h, f32::max);
+    let scale = ((stage.w - 16.0).max(1.0) / ctx.w.max(1.0)).min(56.0 / (height + m.margin));
+    let origin = stage.cx() - ctx.w * scale / 2.0;
+    ui.p.clip(stage);
+    for (island, r) in places {
+        let depth = if top_edge { r.y } else { ctx.h - r.bottom() };
+        let y = if top_edge { stage.y + depth * scale } else { stage.bottom() - (depth + r.h) * scale };
+        let at = rect(origin + r.x * scale, y, r.w * scale, r.h * scale);
+        ui.p.scaled_inner(at, scale, |p| {
+            let area = rect(0.0, 0.0, r.w, r.h);
+            let radius = super::radius(st, &What::Island(island), r.h);
+            let look = &cfg.look;
+            let opacity = look.opacity / 100.0;
+            let lift = look.shadow_elevation * 0.025;
+            for i in [7.0, 4.0, 2.0] {
+                let g = i * look.shadow_softness / 100.0;
+                let alpha = look.shadow_intensity / 100.0 * if c.dark { 0.13 } else { 0.055 };
+                p.fill(rect(-g, lift - g, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(alpha));
             }
-        }
-        Island::Pill => {
-            let mut a = r.inset(8.0 * scale, 0.0);
-            ui.p.circle(a.cut_left(8.0 * scale).cx(), r.cy(), 3.0 * scale, c.accent);
-            a.cut_left(4.0 * scale);
-            ui.p.fill(rect(a.x, r.cy() - 2.0, (a.w * 0.85).max(8.0), 4.0), 2.0, c.dim.alpha(0.55));
-        }
-        Island::Status => {
-            let mut a = r.inset(8.0 * scale, 0.0);
-            if a.w >= 34.0 {
-                ui.p.icon(g::WIFI[4], a.cut_left(13.0 * scale), 10.0 * scale, c.dim);
-                ui.p.icon(g::VOLUME[3], a.cut_left(13.0 * scale), 10.0 * scale, c.dim);
-                ui.p.icon(g::BATTERY[8], a.cut_left(14.0 * scale), 10.0 * scale, c.dim);
-                a.cut_left(3.0 * scale);
+            if solid {
+                p.fill(area, radius, c.solid.alpha(opacity));
             }
-            let clock = ui.st.clock(minutes(ui.st.now));
-            ui.right(&clock, a, (10.5 * scale).max(8.0), 600, fg);
-        }
-        Island::Clock => {
-            let clock = ui.st.clock(minutes(ui.st.now));
-            ui.center(&clock, r.inset(4.0 * scale, 0.0), (10.5 * scale).max(8.0), 600, fg);
-        }
-        Island::Battery => {
-            let mut a = r.inset(6.0 * scale, 0.0);
-            ui.p.icon(g::BATTERY[8], a.cut_left(13.0 * scale), 10.0 * scale, c.dim);
-            ui.center("82%", a, (9.5 * scale).max(7.5), 600, fg);
-        }
-        Island::Connection => ui.p.icon(g::WIFI[4], r, (11.0 * scale).max(8.5), c.dim),
-        Island::Volume => ui.p.icon(g::VOLUME[3], r, (11.0 * scale).max(8.5), c.dim),
-        Island::Weather => {
-            let mut a = r.inset(6.0 * scale, 0.0);
-            ui.p.icon(g::SUN, a.cut_left(13.0 * scale), 10.0 * scale, rgb(0xe0af68));
-            ui.center("18°", a, (9.5 * scale).max(7.5), 600, fg);
-        }
-        Island::Cpu | Island::Memory | Island::Disk | Island::Network => {
-            let gl = match i {
-                Island::Cpu => g::CPU,
-                Island::Memory => g::MEMORY,
-                Island::Disk => g::DISK,
-                _ => g::NETWORK,
-            };
-            let mut a = r.inset(6.0 * scale, 0.0);
-            ui.p.icon(gl, a.cut_left(12.0 * scale), 10.0 * scale, c.accent);
-            ui.p.fill(rect(a.x + 2.0, r.cy() - 2.0, (a.w - 4.0).max(4.0), 4.0), 2.0, c.dim.alpha(0.45));
-        }
-        Island::Ai => ui.p.icon(g::BOLT, r, (11.0 * scale).max(8.5), c.accent),
-        Island::Github => ui.p.icon(g::CODE, r, (11.0 * scale).max(8.5), c.dim),
-        Island::ScreenTime => ui.p.icon(g::CLOCK, r, (11.0 * scale).max(8.5), c.dim),
-        Island::Wallpaper => ui.p.icon(g::PICTURE, r, (11.0 * scale).max(8.5), c.dim),
+            p.fill_gradient(area, radius, &[(0.0, c.tint.0.alpha(c.tint.0.a * opacity)), (1.0, c.tint.1.alpha(c.tint.1.a * opacity))], false);
+            p.stroke(area, radius, 1.0, c.rim);
+            let mut preview = Ui::new(p, st, ctx);
+            super::bar::draw(&mut preview, island);
+            let sample = preview.out.sprites.iter().filter(|s| s.magnify).nth(1).map(|s| s.r.cx());
+            for sprite in preview.out.sprites {
+                let mut r = sprite.r;
+                if let Some(x) = sample.filter(|_| sprite.magnify && cfg.bar.magnify && st.look.animations) {
+                    let n = (1.0 - (r.cx() - x).abs() / (m.slot * 2.5)).clamp(0.0, 1.0);
+                    let falloff = n.powi(3) * (n * (n * 6.0 - 15.0) + 10.0);
+                    let growth = r.h * falloff * cfg.bar.magnification / 100.0;
+                    r = rect(r.x - growth / 2.0, if top_edge { r.y } else { r.y - growth }, r.w + growth, r.h + growth);
+                }
+                draw_sprite(preview.p, &c, &sprite.draw, r);
+            }
+        });
     }
+    ui.p.unclip();
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
@@ -409,6 +314,17 @@ impl List<'_, '_, '_> {
         let sub = tr("Default: {}x").replace("{}", &format!("{default:.2}"));
         self.readout_slider(title, &sub, &text, smooth_motion::to_slider(val, range), slide);
     }
+    fn tuning(&mut self, title: &str, value: StudioValue, pixels: bool) {
+        let val = value.get(&self.ui.st.cfg);
+        let default = value.default_value();
+        let slide = Slide::Studio(value);
+        if pixels {
+            self.slider(title, default, val, value.range(), slide);
+        } else {
+            let sub = tr("Default: {}%").replace("{}", &default.to_string());
+            self.readout_slider(title, &sub, &format!("{val:.0}%"), smooth_core::layout::to_slider(val, value.range()), slide);
+        }
+    }
     fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
@@ -507,16 +423,18 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
-            l.section(tr("Size and spacing"));
-            l.slider(tr("App icon size"), smooth_core::layout::DEFAULT_ICON_SIZE, cfg.bar.icon_size, smooth_core::layout::ICON_SIZE_RANGE, Slide::IconSize);
+            l.section(tr("Geometry"));
+            l.tuning(tr("Corner rounding"), StudioValue::CornerRounding, false);
+            l.tuning(tr("Vertical padding"), StudioValue::Padding, true);
             l.slider(tr("Spacing between islands"), smooth_core::layout::DEFAULT_ISLAND_GAP, cfg.bar.island_gap, smooth_core::layout::ISLAND_GAP_RANGE, Slide::IslandGap);
             l.slider(tr("Distance from screen edge"), smooth_core::layout::DEFAULT_EDGE_MARGIN, cfg.bar.edge_margin, smooth_core::layout::EDGE_MARGIN_RANGE, Slide::EdgeMargin);
             l.button(
-                tr("Default size and spacing"),
+                tr("Default geometry"),
                 "",
                 tr("Reset"),
                 Act::Set(Rc::new(|c| {
-                    c.bar.icon_size = smooth_core::layout::DEFAULT_ICON_SIZE;
+                    StudioValue::CornerRounding.set(c, StudioValue::CornerRounding.default_value());
+                    StudioValue::Padding.set(c, StudioValue::Padding.default_value());
                     c.bar.island_gap = smooth_core::layout::DEFAULT_ISLAND_GAP;
                     c.bar.edge_margin = smooth_core::layout::DEFAULT_EDGE_MARGIN;
                 })),
@@ -541,7 +459,7 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Glass => {
-            l.section(tr("Glass"));
+            l.section(tr("Material"));
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
@@ -550,11 +468,63 @@ fn rows(l: &mut List, p: Page) {
             let pct = format!("{}%", (cfg.look.tint * 100.0).round() as i32);
             let sub = tr("Default: {}%").replace("{}", "62");
             l.readout_slider(tr("Tint"), &sub, &pct, (cfg.look.tint - 0.3) / 0.65, Slide::Tint);
+            if cfg.look.glass != Glass::Solid {
+                l.tuning(tr("Extra blur"), StudioValue::Blur, true);
+                l.tuning(tr("Saturation"), StudioValue::Saturation, false);
+            }
+            l.tuning(tr("Glass opacity"), StudioValue::Opacity, false);
+            l.tuning(tr("Rim intensity"), StudioValue::Rim, false);
+            l.button(
+                tr("Default material"),
+                "",
+                tr("Reset"),
+                Act::Set(Rc::new(|c| {
+                    c.look.glass = Glass::Live;
+                    c.look.tint = 0.62;
+                    for v in [StudioValue::Blur, StudioValue::Saturation, StudioValue::Opacity, StudioValue::Rim] {
+                        v.set(c, v.default_value());
+                    }
+                })),
+            );
+            l.section(tr("Shadows"));
+            l.tuning(tr("Shadow softness"), StudioValue::ShadowSoftness, false);
+            l.tuning(tr("Shadow intensity"), StudioValue::ShadowIntensity, false);
+            l.tuning(tr("Shadow elevation"), StudioValue::ShadowElevation, false);
+            l.button(
+                tr("Default shadows"),
+                "",
+                tr("Reset"),
+                Act::Set(Rc::new(|c| {
+                    for v in [StudioValue::ShadowSoftness, StudioValue::ShadowIntensity, StudioValue::ShadowElevation] {
+                        v.set(c, v.default_value());
+                    }
+                })),
+            );
         }
         Page::Icons => {
             l.section(tr("Bar behaviour"));
+            l.slider(tr("App icon size"), smooth_core::layout::DEFAULT_ICON_SIZE, cfg.bar.icon_size, smooth_core::layout::ICON_SIZE_RANGE, Slide::IconSize);
+            l.tuning(tr("Spacing between icons"), StudioValue::IconSpacing, true);
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+            if cfg.bar.magnify {
+                l.tuning(tr("Magnification intensity"), StudioValue::Magnification, false);
+            }
+            l.toggle(tr("Show running indicators"), "", cfg.bar.running_indicators, |c| c.bar.running_indicators ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+            l.button(
+                tr("Default icon appearance"),
+                "",
+                tr("Reset"),
+                Act::Set(Rc::new(|c| {
+                    c.bar.icon_size = smooth_core::layout::DEFAULT_ICON_SIZE;
+                    c.bar.magnify = true;
+                    c.bar.running_indicators = true;
+                    c.bar.labels = true;
+                    for v in [StudioValue::IconSpacing, StudioValue::Magnification] {
+                        v.set(c, v.default_value());
+                    }
+                })),
+            );
             l.note(tr("Right-click or drag an app on the bar to pin, hide or reorder it."));
             if !cfg.bar.hidden_apps.is_empty() {
                 l.section(tr("Apps"));
@@ -602,7 +572,37 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Colors => {
             l.section(tr("Colors"));
-            accent(l);
+            swatches(
+                l,
+                tr("Accent"),
+                tr("Automatic follows the wallpaper"),
+                &cfg.look.accent,
+                st.accent,
+                &["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"],
+                |look, v| look.accent = v,
+            );
+            let neutral = if st.pal.dark { rgb(0xf6f6f8) } else { rgb(0x16161a) };
+            let text = ["", "#ffffff", "#16161a", "#dbeafe", "#1e3a8a", "#ccfbf1", "#134e4a", "#fce7f3", "#831843"];
+            swatches(l, tr("Foreground"), tr("Primary text and icons"), &cfg.look.foreground, neutral, &text, |look, v| look.foreground = v);
+            swatches(
+                l,
+                tr("Border color"),
+                tr("Glass rims and control outlines"),
+                &cfg.look.border,
+                Color::WHITE,
+                &["", "#ffffff", "#64748b", "#7aa2f7", "#a78bfa", "#fb923c", "#2dd4bf"],
+                |look, v| look.border = v,
+            );
+            l.button(
+                tr("Default colors"),
+                "",
+                tr("Reset"),
+                Act::Set(Rc::new(|c| {
+                    c.look.accent.clear();
+                    c.look.foreground.clear();
+                    c.look.border.clear();
+                })),
+            );
         }
         Page::Adaptive => {
             l.section(tr("Dynamic palettes"));
@@ -613,6 +613,21 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Per-monitor and scheduled palettes are planned for a later update."));
         }
         Page::Profiles => {
+            l.section(tr("Saved profiles"));
+            l.field(tr("Profile name"), "", Field::ProfileName, tr("Profile name"));
+            l.button(tr("Save current appearance"), tr("A matching name replaces the saved profile."), tr("Save profile"), Act::Profile(ProfileAction::Save));
+            l.button(tr("Import from a file"), "", tr("Import profile"), Act::Profile(ProfileAction::Import));
+            for (i, profile) in st.studio.profiles.iter().enumerate() {
+                if let Some(r) = l.row(&profile.name, "", 270.0) {
+                    let mut controls = r;
+                    for (label, action) in [(tr("Remove"), ProfileAction::Remove(i)), (tr("Export"), ProfileAction::Export(i)), (tr("Load"), ProfileAction::Load(i))] {
+                        let w = l.ui.p.measure(label, 13.0, 600) + 24.0;
+                        let b = controls.cut_right(w + 6.0).center(w, 32.0);
+                        l.ui.button(b, None, label, Kind::Normal, Act::Profile(action)).detail = profile.name.clone();
+                    }
+                }
+            }
+            l.button(tr("Reset Studio appearance"), tr("Saved profiles and app pins are kept."), tr("Reset"), Act::StudioHistory(History::Reset));
             l.section(tr("Presets"));
             for preset in smooth_core::presets::ALL {
                 let on = preset.matches(cfg);
@@ -829,27 +844,26 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
-fn accent(l: &mut List) {
-    let st = l.ui.st;
-    let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 290.0) else { return };
+fn swatches(l: &mut List, title: &str, sub: &str, cur: &str, auto: Color, choices: &[&str], set: fn(&mut Look, String)) {
+    let Some(q) = l.row(title, sub, 290.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 31.0;
-        let col = smooth_core::color::Color::parse(hex).unwrap_or(st.accent);
+        let col = Color::parse(hex).unwrap_or(auto);
         l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
         if hex.is_empty() {
-            l.ui.center("A", r, 11.0, 600, smooth_core::color::rgb(0x101014));
+            l.ui.center("A", r, 11.0, 600, if col.luminance() > 0.4 { Color::BLACK } else { Color::WHITE });
         }
         if *hex == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
         let v = hex.to_string();
         let name = if hex.is_empty() { tr("Automatic") } else { hex };
-        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+        let spot = l.ui.spot(r, title, 13.0, Act::Set(Rc::new(move |c| set(&mut c.look, v.clone()))));
+        spot.role = Role::Radio(*hex == cur);
+        spot.detail = name.into();
     }
 }
 

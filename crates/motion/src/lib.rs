@@ -312,9 +312,13 @@ impl Motion {
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0).map(|s| Spring::new(s.omega, s.zeta.max(1.0)))
     }
-    /// Selection rings, dragged things finding their place, icon magnification.
+    /// Selection rings and dragged things finding their place.
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
+    }
+    /// A quick, bounded entrance or exit for the cursor's magnification field.
+    pub fn hover(&self) -> Option<Spring> {
+        self.spring(38.0, 1.0).map(|s| Spring::new(s.omega, s.zeta.clamp(0.95, 1.15)))
     }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
@@ -512,6 +516,24 @@ mod tests {
         let wild = Motion { preset: Preset::Elastic, damping: 0.4, ..Default::default() };
         assert_eq!(wild.retreat().unwrap().overshoot(), 0.0);
         assert_eq!(wild.sink().unwrap().overshoot(), 0.0);
+    }
+
+    #[test]
+    fn hover_engages_quickly_and_keeps_velocity_on_reversal() {
+        for preset in [Preset::Fluid, Preset::Snappy, Preset::Elastic, Preset::Cinematic, Preset::Minimal] {
+            let m = Motion { preset, ..Default::default() };
+            let spring = m.hover().unwrap();
+            assert!(spring.overshoot() < 0.001);
+            assert!(spring.sample(0.0, 0.0, 1.0, 0.2).0 > 0.9);
+            let now = Instant::now();
+            let mut strength = Animated::new(0.0);
+            strength.go(now, 1.0, m.hover());
+            let turn = now + Duration::from_millis(35);
+            let before = strength.at(turn);
+            strength.go(turn, 0.0, m.hover());
+            assert_eq!(strength.at(turn), before);
+            assert!(Motion { reduced: true, ..m }.hover().is_none());
+        }
     }
 
     #[test]

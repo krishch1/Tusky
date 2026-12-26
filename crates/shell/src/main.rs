@@ -14,6 +14,7 @@ mod pick;
 mod render;
 mod search;
 mod state;
+mod studio;
 mod surface;
 mod take;
 mod ui;
@@ -64,6 +65,11 @@ fn main() {
             }
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
+        "--studio-picker" => {
+            if pick::run_profile_picker(arg(1) == "save", arg(2) == "pl").is_err() {
+                std::process::exit(1);
+            }
+        }
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         taskbar::PLACE => taskbar::place(&args[1..]),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),

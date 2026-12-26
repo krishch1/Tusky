@@ -178,8 +178,18 @@ pub struct Look {
     pub glass: Glass,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    pub blur: f32,
+    pub saturation: f32,
+    pub opacity: f32,
+    pub rim: f32,
+    pub corner_rounding: f32,
+    pub shadow_softness: f32,
+    pub shadow_intensity: f32,
+    pub shadow_elevation: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
+    pub foreground: String,
+    pub border: String,
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
@@ -204,9 +214,13 @@ pub struct Bar {
     /// Only while the bar never hides.
     pub reserve_space: bool,
     pub magnify: bool,
+    pub magnification: f32,
+    pub running_indicators: bool,
     pub labels: bool,
     /// App icon size in interface units (before display/UI scaling).
     pub icon_size: f32,
+    pub icon_spacing: f32,
+    pub padding: f32,
     /// Spacing between neighbouring islands in interface units.
     pub island_gap: f32,
     /// Distance between the bar and its screen edge in interface units.
@@ -220,6 +234,48 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+}
+
+macro_rules! studio_values {
+    ($($name:ident => $section:ident.$field:ident, $range:expr, $default:expr;)+) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum StudioValue { $($name,)+ }
+
+        impl StudioValue {
+            pub const ALL: &[Self] = &[$(Self::$name,)+];
+
+            pub const fn range(self) -> (f32, f32) {
+                match self { $(Self::$name => $range,)+ }
+            }
+
+            pub const fn default_value(self) -> f32 {
+                match self { $(Self::$name => $default,)+ }
+            }
+
+            pub fn get(self, c: &Config) -> f32 {
+                match self { $(Self::$name => c.$section.$field,)+ }
+            }
+
+            pub fn set(self, c: &mut Config, value: f32) {
+                let value = crate::layout::clamp_step(value, self.range(), self.default_value());
+                match self { $(Self::$name => c.$section.$field = value,)+ }
+            }
+        }
+    };
+}
+
+studio_values! {
+    Blur => look.blur, (0.0, 24.0), 0.0;
+    Saturation => look.saturation, (0.0, 125.0), 100.0;
+    Opacity => look.opacity, (40.0, 100.0), 100.0;
+    Rim => look.rim, (0.0, 150.0), 100.0;
+    CornerRounding => look.corner_rounding, (0.0, 130.0), 100.0;
+    ShadowSoftness => look.shadow_softness, (50.0, 150.0), 100.0;
+    ShadowIntensity => look.shadow_intensity, (0.0, 100.0), 100.0;
+    ShadowElevation => look.shadow_elevation, (0.0, 200.0), 100.0;
+    Padding => bar.padding, (10.0, 28.0), crate::layout::ICON_BAR_PAD;
+    IconSpacing => bar.icon_spacing, (12.0, 30.0), crate::layout::ICON_SLOT_PAD;
+    Magnification => bar.magnification, (0.0, 30.0), 18.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -319,7 +375,17 @@ impl Default for Look {
             theme: Theme::Auto,
             glass: Glass::Live,
             tint: 0.62,
+            blur: 0.0,
+            saturation: 100.0,
+            opacity: 100.0,
+            rim: 100.0,
+            corner_rounding: 100.0,
+            shadow_softness: 100.0,
+            shadow_intensity: 100.0,
+            shadow_elevation: 100.0,
             accent: String::new(),
+            foreground: String::new(),
+            border: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
@@ -332,6 +398,34 @@ impl Default for Look {
         }
     }
 }
+impl Look {
+    pub fn palette(&self, dark: bool, wallpaper_accent: crate::color::Color) -> crate::color::Palette {
+        use crate::color::{Color, Palette};
+        let mut p = Palette::new(dark, Color::parse(&self.accent).unwrap_or(wallpaper_accent), self.tint);
+        if let Some(color) = Color::parse(&self.foreground) {
+            let (mut lo, mut hi) = (0.0, 1.0);
+            if color.contrast(p.solid) < 4.5 {
+                for _ in 0..8 {
+                    let mid = (lo + hi) / 2.0;
+                    if color.mix(p.text, mid).contrast(p.solid) >= 4.5 {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                p.text = color.mix(p.text, hi);
+            } else {
+                p.text = color;
+            }
+        }
+        if let Some(color) = Color::parse(&self.border) {
+            p.line = color.alpha(p.line.a.max(0.22));
+            p.rim = color.alpha(p.rim.a.max(0.4));
+        }
+        p.rim.a = (p.rim.a * self.rim / 100.0).min(1.0);
+        p
+    }
+}
 impl Default for Bar {
     fn default() -> Self {
         use Island::*;
@@ -342,8 +436,12 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             magnify: true,
+            magnification: 18.0,
+            running_indicators: true,
             labels: true,
             icon_size: crate::layout::DEFAULT_ICON_SIZE,
+            icon_spacing: crate::layout::ICON_SLOT_PAD,
+            padding: crate::layout::ICON_BAR_PAD,
             island_gap: crate::layout::DEFAULT_ISLAND_GAP,
             edge_margin: crate::layout::DEFAULT_EDGE_MARGIN,
             split_status: false,
@@ -487,6 +585,14 @@ impl Config {
         }
         self.bar.zones.retain(|_, z| *z != Zone::Center);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        for &value in StudioValue::ALL {
+            value.set(self, value.get(self));
+        }
+        for color in [&mut self.look.foreground, &mut self.look.border] {
+            if !color.is_empty() && crate::color::Color::parse(color).is_none() {
+                color.clear();
+            }
+        }
         self.look.motion_stiffness = smooth_motion::clamp_factor(self.look.motion_stiffness, smooth_motion::STIFFNESS_RANGE, 1.0);
         self.look.motion_damping = smooth_motion::clamp_factor(self.look.motion_damping, smooth_motion::DAMPING_RANGE, 1.0);
         self.look.motion_speed = smooth_motion::clamp_factor(self.look.motion_speed, smooth_motion::SPEED_RANGE, 1.0);
@@ -552,6 +658,33 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
     }
+    #[test]
+    fn studio_controls_default_clamp_and_round_trip() {
+        let mut c = Config::parse("[look]\ntint = 0.47\naccent = '#7aa2f7'\n[bar]\npins = ['one', 'two']\nmagnify = false\n");
+        for &v in StudioValue::ALL {
+            assert_eq!(v.get(&c), v.default_value(), "{v:?}");
+            v.set(&mut c, f32::NAN);
+            assert_eq!(v.get(&c), v.default_value(), "{v:?}");
+            v.set(&mut c, 10_000.0);
+            assert_eq!(v.get(&c), v.range().1, "{v:?}");
+        }
+        c.look.foreground = "#222222".into();
+        c.look.border = "invalid".into();
+        let mut decoded = Config::parse(&toml::to_string(&c).unwrap());
+        assert_eq!(decoded.bar.pins, c.bar.pins);
+        assert!(!decoded.bar.magnify);
+        assert_eq!(decoded.look.tint, 0.47);
+        assert_eq!(decoded.look.accent, "#7aa2f7");
+        assert!(decoded.look.border.is_empty());
+        for &v in StudioValue::ALL {
+            assert_eq!(v.get(&decoded), v.range().1, "{v:?}");
+        }
+        let p = decoded.look.palette(true, crate::color::Color::WHITE);
+        assert!(p.text.contrast(p.solid) >= 4.5);
+        decoded.look.rim = 0.0;
+        assert_eq!(decoded.look.palette(false, crate::color::Color::WHITE).rim.a, 0.0);
+    }
+
     #[test]
     fn bar_spacing_defaults_clamp_and_survive_existing_configs() {
         // Older configs without the new keys preserve the existing defaults and other keys.

@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, StudioValue};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -137,6 +137,7 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    ProfileName,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -155,6 +156,7 @@ pub enum Slide {
     IconSize,
     IslandGap,
     EdgeMargin,
+    Studio(StudioValue),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +175,8 @@ pub type Change = Rc<dyn Fn(&mut Config)>;
 #[derive(Clone)]
 pub enum Act {
     None,
+    StudioHistory(crate::studio::History),
+    Profile(crate::studio::ProfileAction),
     Open(What),
     Toggle(What),
     Close,
@@ -363,6 +367,7 @@ pub enum Pill {
 }
 
 pub struct State {
+    pub studio: crate::studio::Studio,
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
@@ -427,6 +432,7 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     /// Lazy-loaded thumbnail shown inside Studio's live dock preview; released when settings close.
     pub studio_wall: Option<Rc<Bitmap>>,
+    pub studio_filter: Option<(f32, f32)>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
@@ -456,7 +462,8 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            studio: crate::studio::Studio::default(),
+            pal: cfg.look.palette(look.dark, accent),
             cfg,
             look,
             accent,
@@ -509,6 +516,7 @@ impl State {
             update: Update::default(),
             wallpaper: None,
             studio_wall: None,
+            studio_filter: None,
             wallpapers: vec![],
             recent: vec![],
             timer: None,

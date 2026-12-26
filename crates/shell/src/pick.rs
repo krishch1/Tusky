@@ -2,6 +2,9 @@
 use crate::jobs::{Link, Msg};
 use smooth_core::color::Color;
 use smooth_core::i18n::tr;
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering::SeqCst};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -22,6 +25,88 @@ pub fn file() -> Option<String> {
         d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") }]).ok()?;
         d.Show(None).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    }
+}
+
+pub fn profile(link: &Link, export: Option<smooth_core::profiles::Profile>) {
+    use crate::studio::ProfileResult;
+    let out = link.clone();
+    let polish = smooth_core::i18n::polish();
+    if std::thread::Builder::new()
+        .name("Studio file picker".into())
+        .spawn(move || {
+            let result = match profile_dialog(export.is_some(), polish) {
+                Ok(Some(path)) => match export {
+                    Some(profile) => {
+                        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tusky-profile")) && smooth_core::store::save(&path, &profile).is_ok() {
+                            ProfileResult::Exported
+                        } else {
+                            ProfileResult::Failed
+                        }
+                    }
+                    None => smooth_core::profiles::Profile::read(&path).map_or(ProfileResult::Failed, |p| ProfileResult::Imported(Box::new(p))),
+                },
+                Ok(None) => ProfileResult::Cancelled,
+                Err(_) => ProfileResult::Failed,
+            };
+            out.send(Msg::Profile(result));
+        })
+        .is_err()
+    {
+        link.send(Msg::Profile(ProfileResult::Failed));
+    }
+}
+
+fn profile_dialog(save: bool, polish: bool) -> std::io::Result<Option<PathBuf>> {
+    // Shell extensions loaded by the file dialog leave caches behind in its process.
+    let mut child =
+        Command::new(std::env::current_exe()?).args(["--studio-picker", if save { "save" } else { "open" }, if polish { "pl" } else { "en" }]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let parent_lifetime = child.stdin.take();
+    let result = child.wait_with_output();
+    drop(parent_lifetime);
+    let output = result?;
+    if !output.status.success() {
+        return Err(std::io::Error::other("Studio picker failed"));
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+pub fn run_profile_picker(save: bool, polish: bool) -> std::io::Result<()> {
+    smooth_core::i18n::set_polish(polish);
+    // EOF ends an abandoned dialog when the owning Tusky exits.
+    std::thread::Builder::new().name("Studio picker owner".into()).spawn(|| {
+        let _ = std::io::stdin().read(&mut [0]);
+        std::process::exit(1);
+    })?;
+    let path = profile_path(save).map_err(std::io::Error::other)?;
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &path)?;
+    stdout.flush()
+}
+
+fn profile_path(save: bool) -> Result<Option<PathBuf>> {
+    // SAFETY: the resolver runs on a fresh thread. The STA outlives the dialog and result item.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let result = (|| {
+            let d: IFileDialog = if save {
+                CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?.cast()?
+            } else {
+                CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?.cast()?
+            };
+            let label = HSTRING::from(tr("Tusky profile"));
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(label.as_ptr()), pszSpec: w!("*.tusky-profile") }])?;
+            d.SetDefaultExtension(w!("tusky-profile"))?;
+            let flags = d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+            d.SetOptions(if save { flags | FOS_OVERWRITEPROMPT } else { flags | FOS_FILEMUSTEXIST })?;
+            match d.Show(None) {
+                Ok(()) => Ok(Some(smooth_platform::util::take(d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?).into())),
+                Err(e) if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => Ok(None),
+                Err(e) => Err(e),
+            }
+        })();
+        CoUninitialize();
+        result
     }
 }
 

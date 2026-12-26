@@ -6,6 +6,7 @@ use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
 use crate::views;
 use crate::win;
+use smooth_compose::glass::{BAR_SHADOW_REACH, BAR_SHADOW_SCALE, PANEL_SHADOW_REACH};
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
@@ -131,9 +132,10 @@ pub struct Overlay {
     touch: Touch,
     style: GlassStyle,
     bar_style: GlassStyle,
-    shadow_scale: Option<u32>,
+    shadow_key: (u64, f32, f32),
     last_dark: Option<bool>,
-    wall: Option<Layer>,
+    wall: Option<(Rc<Bitmap>, Layer)>,
+    backdrop_filter: Option<(f32, f32)>,
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
@@ -197,11 +199,12 @@ impl Overlay {
             bars,
             panels,
             touch,
-            style: GlassStyle::new(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
-            bar_style: GlassStyle::bar(gfx, Backdrop::Solid, scale, Self::shadow(st))?,
-            shadow_scale: Some(scale.to_bits()),
+            style: GlassStyle::new(gfx, scale, 1.0)?,
+            bar_style: GlassStyle::bar(gfx, scale, 1.0)?,
+            shadow_key: Self::shadow_key(gfx, scale, 1.0),
             last_dark: Some(st.pal.dark),
             wall: None,
+            backdrop_filter: None,
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
@@ -229,12 +232,9 @@ impl Overlay {
         win::visible(input, true);
         Ok(o)
     }
-    fn shadow(st: &State) -> f32 {
-        if st.pal.dark {
-            1.0
-        } else {
-            0.55
-        }
+    fn shadow_key(gfx: &Gfx, scale: f32, softness: f32) -> (u64, f32, f32) {
+        let reach = |base: f32| (base * scale * softness).round().max(1.0);
+        (gfx.generation(), reach(PANEL_SHADOW_REACH), reach(BAR_SHADOW_REACH))
     }
     /// Pixels of the window as units of the interface.
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
@@ -243,33 +243,58 @@ impl Overlay {
 
     /// Glass made of a blurred picture of the wallpaper; `None` for live blur or a plain colour.
     pub fn restyle(&mut self, st: &State, motion: Motion, solid: bool, wall: Option<&Rc<Bitmap>>, animate: bool) -> Result<()> {
-        let backdrop = match wall {
-            _ if solid => {
-                self.wall = None;
-                Backdrop::Solid
-            }
+        let look = &st.cfg.look;
+        let wall = wall.filter(|_| !solid);
+        let wallpaper = wall.is_some();
+        let mut new_wall = false;
+        match wall {
             Some(b) => {
-                let l = self.gfx.layer()?;
-                l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
-                l.stretch()?;
-                let brush = l.brush().cast()?;
-                self.wall = Some(l);
-                Backdrop::Wallpaper(brush)
+                if self.wall.as_ref().is_none_or(|(old, l)| !Rc::ptr_eq(old, b) || l.stale()) {
+                    let l = self.gfx.layer()?;
+                    l.paint(b.w as f32, b.h as f32, 1.0, |p| p.image(b, p.area(), 0.0, 1.0))?;
+                    l.stretch()?;
+                    self.wall = Some((b.clone(), l));
+                    new_wall = true;
+                }
             }
-            None => {
-                self.wall = None;
-                Backdrop::Live
-            }
-        };
-        let strength = Self::shadow(st);
-        let scale_bits = self.scale.to_bits();
-        if self.shadow_scale == Some(scale_bits) {
-            self.style = self.style.with_backdrop(backdrop.clone(), strength);
-            self.bar_style = self.bar_style.with_backdrop(backdrop, strength * smooth_compose::glass::BAR_SHADOW_SCALE);
+            None => self.wall = None,
+        }
+        let base_saturation = if wallpaper {
+            1.0
+        } else if st.pal.dark {
+            1.55
         } else {
-            self.style = GlassStyle::new(&self.gfx, backdrop.clone(), self.scale, strength)?;
-            self.bar_style = GlassStyle::bar(&self.gfx, backdrop, self.scale, strength)?;
-            self.shadow_scale = Some(scale_bits);
+            1.35
+        };
+        let filter = (look.blur * self.scale, look.saturation / 100.0 * base_saturation);
+        let same_kind = match &self.style.backdrop {
+            Backdrop::Solid => solid,
+            Backdrop::Wallpaper(_) => wallpaper,
+            Backdrop::Live(_) => !solid && !wallpaper,
+        };
+        let backdrop = if solid {
+            Backdrop::Solid
+        } else if same_kind && !new_wall && self.backdrop_filter == Some(filter) {
+            self.style.backdrop.clone()
+        } else if let Some((_, layer)) = &self.wall {
+            Backdrop::wallpaper(&self.gfx, &layer.brush().cast()?, filter.0, filter.1)?
+        } else {
+            Backdrop::live(&self.gfx, filter.0, filter.1)?
+        };
+        self.backdrop_filter = (!solid).then_some(filter);
+        let softness = look.shadow_softness / 100.0;
+        let shadow_key = Self::shadow_key(&self.gfx, self.scale, softness);
+        if self.shadow_key != shadow_key {
+            let panel = GlassStyle::new(&self.gfx, self.scale, softness)?;
+            let bar = GlassStyle::bar(&self.gfx, self.scale, softness)?;
+            (self.style, self.bar_style, self.shadow_key) = (panel, bar, shadow_key);
+        }
+        let strength = look.shadow_intensity / 100.0 * if st.pal.dark { 1.0 } else { 0.55 };
+        for (style, reach, weight) in [(&mut self.style, PANEL_SHADOW_REACH, 1.0), (&mut self.bar_style, BAR_SHADOW_REACH, BAR_SHADOW_SCALE)] {
+            style.backdrop = backdrop.clone();
+            style.opacity = look.opacity / 100.0;
+            style.shadow_opacity = strength * weight;
+            style.shadow_offset = (reach * self.scale * 0.18).round() * look.shadow_elevation / 100.0;
         }
         let glass_time = if animate { motion.theme() } else { Duration::ZERO };
         let theme_flip = self.last_dark.replace(st.pal.dark).is_some_and(|d| d != st.pal.dark);
@@ -546,7 +571,7 @@ impl Overlay {
         }
         for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect.h) * k) as i32));
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, s.rect.h) * k) as i32));
         }
         if v != self.region {
             win::region(self.input, &v);
@@ -584,15 +609,15 @@ impl Overlay {
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        let panels = [(Slot::Menu, &self.menu), (Slot::Sheet, &self.sheet), (Slot::Pop, &self.pop)];
+        let bar = self.bar.iter().filter(|(i, _)| self.side.shows(*i));
         // An open panel covers its neighbours.
-        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
-        slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
-        slots.into_iter().find_map(|s| {
-            let f = self.surface(s)?;
+        let open = |s: &Surface| !matches!(s.what, What::Island(_));
+        let ordered = bar.clone().filter(|(_, s)| open(s)).chain(bar.filter(|(_, s)| !open(s))).map(|(i, s)| (Slot::Bar(*i), s));
+        panels.into_iter().filter_map(|(slot, s)| Some((slot, s.as_ref()?))).chain(ordered).find_map(|(slot, f)| {
             let below = || matches!(f.what, What::Island(_)).then(|| self.to_the_edge(st, f.rect)).filter(|e| e.contains(x, y)).map(|_| (x - f.rect.x, f.rect.h / 2.0));
             let (lx, ly) = f.local(x, y).or_else(below)?;
-            Some((s, f.page.hit(lx, ly)))
+            Some((slot, f.page.hit(lx, ly)))
         })
     }
     pub fn spot(&self, s: Slot, p: Place) -> Option<(&Spot, Rect)> {
@@ -606,17 +631,10 @@ impl Overlay {
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&self, x: Option<f32>, motion: Motion) {
         let _ = match x {
-            Some(x) => {
-                let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-                self.lens.follow((x - left) * self.scale, motion.follow())
-            }
+            Some(x) => self.lens.follow(x * self.scale),
             None => Ok(()),
         }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.follow()));
-    }
-    pub fn lens_to(&self, x: f32, motion: Motion) {
-        let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-        let _ = self.lens.follow((x - left) * self.scale, motion.follow());
+        .and_then(|_| self.lens.strength(x.is_some(), motion.hover()));
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -631,25 +649,21 @@ impl Overlay {
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
-        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
         let travel = layout::metrics(st).hide_travel;
         let dy = if st.cfg.bar.edge == Edge::Bottom { travel } else { -travel } * self.scale;
         // The pill alone comes out from below itself.
         let far = |r: Rect| if self.alone { 0.0 } else { (r.x - x).max(x - r.right()).max(0.0) };
-        let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
-        let (first, last) = list.iter().map(|l| far(l.1.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
+        let list = self.bar.iter().filter_map(|(i, s)| Some((s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?)));
+        let (first, last) = list.clone().map(|l| far(l.0.rect)).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
         let mut longest = Duration::ZERO;
         let mut leaving = false;
-        for (i, s, c, on) in list {
+        for (s, c, on) in list {
             let f = far(s.rect);
             // Gathered under the pointer, from where they spread out.
             let pull = if self.alone { 0.0 } else { ((x - s.rect.cx()) * 0.24).clamp(-150.0, 150.0) * self.scale };
             let _ = if on {
                 let after = motion.wave(f - first);
-                if i == Island::Apps {
-                    let _ = s.page.emerge(&cx, x - s.rect.x, after);
-                }
                 // What grows from less swings further, so the place of the pointer stands out.
                 let near = (1.0 - f / 600.0).max(0.0);
                 c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())

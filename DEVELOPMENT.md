@@ -26,6 +26,37 @@ Six-crate native Rust workspace (`25,831` lines across `91` `.rs` files; `window
 
 Re-run anytime: `scripts\bench-tusky.ps1 -Scenario default` or `-Scenario split-telemetry` (uses isolated `TUSKY_HOME` + `--try`; add `--watch` guard cost `~2.0 MB` WS when estimating non-trial runs).
 
+## Dock responsiveness audit
+
+- The old lens started a compositor spring for each same-hit mouse move and skipped the coordinate update on icon boundaries. It also used the target island position while the visible page could still be sliding. Each changed pointer coordinate now updates one scalar in overlay pixels. The compositor evaluates the existing quintic falloff using the live page and icon offsets. Entry and exit retarget a separate, nearly critically damped strength spring with the analytical starting position and velocity. Reduced motion and the magnification setting gate the effect.
+- Hit testing keeps the menu, sheet, popover, open-island, resting-island priority and uses the existing layout hitboxes without allocating temporary lists. Dragging reads the existing spots and reorders the cached task list when a slot is crossed. Normal Win32 window enumeration remains on the window-update path. Unchanged icon destinations no longer restart their move springs.
+- The island carrier owns auto-hide and reveal transforms, including the island wave. The icon visual keeps press and launch feedback. Panel content crossfades from the start of a morph and the glass owns the geometry. A reversing popover keeps its scale pivot. Updating the lens coordinate creates no drawing surface, timer, or animation object. Hit changes still drive highlights and previews.
+- An isolated trial tested rapid sweeps, persisted icon reordering, and eight interrupted panel open/close cycles for each of Fluid, Snappy, Elastic, Cinematic, and Minimal. The auto-hide input region measured 2 px hidden, 54 px revealed, and 2 px after leaving. At a fixed hover point the Start glyph covered approximately 25 × 24 colored pixels with magnification enabled and 21 × 20 with it disabled, returning to baseline at the far sample.
+- Verification used `RUSTFLAGS=-Dwarnings` with `cargo fmt --all --check`, workspace Clippy and tests with `--locked`, and `cargo build -p smooth-shell --release --locked`. All 152 tests passed.
+
+### Windows measurements
+
+Windows 11 build 26300, 16 logical CPUs, 120 Hz AMD Radeon 680M display. Each active run posted 2,880 mouse messages over 12 seconds to an isolated trial dock using the same path. Frame intervals are system-wide DWM FrameId events captured through user-mode ETW. GPU values are Windows GPU Engine counters, averaged over nine samples of the busiest engine per PID. WPR's CPU, GPU, and DesktopComposition profiles returned `0xc5585011`, so input-to-photon latency and app-specific presentation timing were unavailable.
+
+| Build, 240 Hz paced input | Tusky CPU time | Active WS (MiB) | DWM p50 / p95 (ms) | DWM busiest GPU engine |
+| --- | ---: | ---: | ---: | ---: |
+| Installed baseline, WARP | 140.62 ms | 65.54 | 8.35 / 8.77 | 8.70% |
+| New release, WARP | 531.25 ms | 65.28 | 8.35 / 8.82 | 8.92% |
+| New release, hardware-first experiment | 531.25 ms | 79.68 | 8.35 / 8.76 | 8.79% |
+
+All three paced traces had zero observed DWM intervals over 12.5 ms during the sweep. Tusky's sampled GPU engines rounded to 0% for all three. A separate burstier pointer run used 359.38 ms CPU on the baseline and 250 ms on the new WARP build. CPU cost depends on input cadence, and the paced sample increased by 3.25 percentage points of one core while delivering every changed coordinate to the lens. Hardware-first reached 113.96 MiB WS in the burstier run with comparable timing. Its default idle run reached 98.83 MiB WS, 60.45 MiB private bytes, and 1,453 handles. Retained the existing WARP-first device order and hardware fallback.
+
+The existing `scripts\bench-tusky.ps1` used isolated `--try` homes, a 30 s settle, and a 10 s CPU window. Neither build generated a crash file.
+
+| Trial scenario | Baseline WS / private (MiB) | Release WS / private (MiB) | Baseline / release CPU time |
+| --- | ---: | ---: | ---: |
+| Default | 67.37 / 24.43 | 67.78 / 24.38 | 15.6 / 0 ms |
+| Split telemetry | 69.03 / 26.59 | 70.12 / 30.60 | 15.6 / 15.6 ms |
+
+Release SHA-256 `3b16eecc4094ae2603f2b4559b653430e5e3e8a7ba3304db81bb53befc1dc8fd` (3,594,752 B).
+
+The running installation restarted cleanly with its existing auto-hide and taskbar-replacement settings. Configuration and stash hashes matched after restart, and the new guard recreated the taskbar recovery journal. At 30 s settle plus a 10 s CPU window, working set was **66.23 MiB combined** (65.93 main + 0.30 guard), private bytes were 24.61 MiB combined, and CPU time was 15.6 ms. The previous long-running instance measured 78.06 MiB combined (76.02 main + 2.04 guard) in a 10 s window. Those live samples have different process ages. The old executable and data snapshots are in `target\motion-baseline\live-backup-20261226-183823`.
+
 ## v0.2 Tracks
 
 ### 1. Tusky Motion 2.0 — `Foundation + Dock + Glass/Panel complete (2026-12-26)`
@@ -58,7 +89,7 @@ Re-run anytime: `scripts\bench-tusky.ps1 -Scenario default` or `-Scenario split-
   - **Spike investigation:** Earlier Dock Run 1 (`92.71 MB` WS / `43.34 MB` PM / `661` Handles / `44` GDI / `31` USER) did **not** recur in 3 runs + 40 s trace (`0.62 MB` spread). Eliminated duplicate shadow bitmaps, leaked `self.wall`, uncached effect/gradient brushes, and unbounded `self.old` stacking; exact cause of the earlier one-off spike remains unconfirmed (capture WPR/ETW if it ever recurs on desktop).
 - **Next (not started yet):** optional live interactive mouse/theme-toggle QA (including `Wallpaper` mode & Dark↔Light mid-flight interruption); move to Tusky Studio or Chameleon when instructed.
 
-### 2. Tusky Studio — `UI foundation complete (2026-12-26)`
+### 2. Tusky Studio — `Profiles and preview`
 - **Primary skills:** `tusky-ui-design`, `tusky-native-windows`
 - **Implemented (no new customization controls, Chameleon, or external dependencies):**
   - `crates/shell/src/state.rs`: expanded `Page` (`Page::STUDIO` 8 pages: `Look`, `Bar`, `Glass`, `Icons`, `Motion`, `Colors`, `Adaptive`, `Profiles`; `Page::SHELL` 7 preserved pages; `Page::SYSTEM` 2 preserved pages; kept all 11 prior variant names intact); added lazy `studio_wall: Option<Rc<Bitmap>>` (`None` whenever settings are closed).
@@ -74,7 +105,30 @@ Re-run anytime: `scripts\bench-tusky.ps1 -Scenario default` or `-Scenario split-
   - `STUDIO_OPEN_15s`: **`77.16 MB` WS** / `32.90 MB` PM | `657` Handles | `44` GDI | `31` USER | `41` Threads
   - `CLOSED_AFTER_8s` (`VK_ESCAPE`): **`68.80 MB` WS** / `27.92 MB` PM | `653` Handles | `44` GDI | `31` USER | `41` Threads
   - `CLOSED_AFTER_18s`: **`68.95 MB` WS** / `27.00 MB` PM | `653` Handles | `44` GDI | `31` USER | `41` Threads | `CPU` delta `0.0000s` (10 s) | `CRASH=False` | `CLEAN_QUIT=True EXIT_CODE=0`
-- **Next (not started yet):** original signature presets, additional Studio controls, and live DPI/keyboard interactive QA on desktop.
+#### Advanced customization
+
+- **Glass** keeps the existing tint and backdrop selector and adds extra blur, saturation, material opacity, rim strength, and shadow softness, intensity, and elevation. Extra blur starts at zero so existing Live and Wallpaper materials keep their base blur. Solid mode exposes opacity, tint, rim, and shadows.
+- **Layout** adds corner rounding and vertical padding alongside the existing island spacing and edge margin. General padding flows through `BarMetrics`, including the dock footprint, reveal reach, and reserved strip. **Icons** is the single place for app icon size and adds icon spacing, magnification intensity, and running-indicator visibility. **Colors** keeps the accent swatches and adds foreground and border swatches. A foreground override uses the nearest blend toward its theme's default text color when it needs more contrast.
+- Each group resets its own controls. Older TOML keeps the previous visuals, and numeric values are repaired at load time. New settings reuse existing native sliders, keyboard navigation, UI Automation, and Polish translations.
+- Pointer drags coalesce expensive paints on a one-shot 42 ms update. Compositor backdrop brushes are shared per overlay and only rebuilt for a changed source or filter. Wallpaper textures are reused, and shadow textures are replaced only when their pixel reach or device changes. Color, opacity and elevation changes reuse the shadow texture.
+- Studio tab switches reuse the chrome layer and navigation ring, and release the previous tab's scrolling body. Theme flips still crossfade and preserve scroll. The preview wallpaper cache is bounded to one 240 × 72 thumbnail, reused across tabs, and released when Studio is closed or replaced.
+- Inspected dark and light renders of Layout, Glass, Icons, and Colors, plus the Polish Glass render. Live UI Automation at 125% DPI exercised every new slider, material mode, running-indicator toggle, color choice, and group reset in dark and light, and confirmed saved values and pins in isolated homes. Formatting, workspace Clippy, all 153 tests, and the locked release build passed with `RUSTFLAGS=-Dwarnings`.
+- In the dark stress run, after changing all four pages and reopening and closing Studio 20 times, combined main + guard WS was **83.69 MiB** at 6 seconds closed and **85.10 MiB** 10 seconds later. The latter included 24.14 MiB of main private working set and 40.44 MiB of main private bytes (29.03 MiB at the first closed sample). GDI stayed at 41, USER moved from 26 after warmup to 27, and main handles went from 695 to 719. Open WS peaked at 109.15 MiB in the sampled cycles. The comparable previous release's 20-cycle navigation-only run closed at 88.25 MiB combined. The samples show a higher warm footprint than a fresh start and stable GDI counts over the measured interval. They do not establish the source of every retained handle.
+- The tuned idle trial used 24 px extra blur, 125% saturation, 150% shadow softness, 200% elevation, and maximum icon size, spacing, padding, and magnification. After a 30-second settle and 10-second sample it measured **70.88 MiB combined** (70.55 main + 0.33 guard), 27.48 MiB main private bytes, and no sampled main CPU time. Release binary `target\release\tusky.exe` is 3,625,472 B, SHA-256 `e8e5b3b98128655609a36d458274889258c218bb3637067909bf1fd8f7595d45`.
+- The existing release benchmark script passed its 30-second settle and 10-second idle window in both isolated `--try` scenarios. Default used 71.19 MiB WS, 27.20 MiB private bytes, and 15.6 ms CPU. Split telemetry used 70.31 MiB WS, 28.09 MiB private bytes, and 46.9 ms CPU. Neither trial generated a crash file.
+
+#### Profiles, preview, and resource lifetime
+
+- Studio saves named profiles and imports or exports versioned `.tusky-profile` files. A profile contains appearance, motion, and dock layout, with app pins, app icon paths, feeds, and Windows integration excluded. Imports are size-limited and checked for schema and valid settings before entering the library. Colliding imports receive a distinct name. Profile saves, config saves, and exports flush a uniquely created temporary file and atomically replace the destination in the same directory.
+- Undo and redo cover appearance changes, including presets, profile loads, and reset. A slider drag or island reorder records one starting snapshot. The Profiles reset restores appearance defaults while retaining saved profiles, pins, and unrelated config.
+- The miniature uses the real island layout and native bar drawing, actual app icons and running indicators, and the same magnification falloff for its sample. Studio chrome uses separate sidebar and header surfaces. A repaint loads only visible scroll strips, with prefetch during scrolling. Retiring bodies detach strip visuals whose masks reference their scroller.
+- The previous release reached **109.84 MiB** combined open and **89.69 MiB** after closing in the matched 20-cycle run. An intermediate build with in-process file dialogs closed at **106.75 MiB**, with GDI rising from 41 to 73 and USER from 24 to 54. The picker now opens in a short-lived instance of the same executable so the shell dialog and extension caches leave when it exits. The picker also exits if its parent closes the pipe.
+- Final trial with a guard measured **69.86 MiB** combined before Studio, **107.00 MiB** after exercising the controls and profile dialogs, and **104.75 MiB** at the last sampled open cycle. Those active samples exclude the modal picker, which had already exited. After closing for 6 seconds the main used 90.63 MiB WS and the guard 0.31 MiB. Ten seconds later combined WS was **90.25 MiB**. Main GDI stayed at 41 throughout; USER and handle counts ended at 32 and 741 versus 25 and 652 before the run. Active and warmed idle exceeded their preferred targets in this stress test. The closed samples passed the 100 MiB ceiling.
+- The standard release idle script used 30 seconds of settling and a 10-second CPU window. Default measured **71.02 MiB WS**, 27.83 MiB private bytes, and 0 ms CPU. Split telemetry measured **71.32 MiB WS**, 28.03 MiB private bytes, and 31.2 ms CPU. Those isolated `--try` benchmark runs measure the main process.
+- Dark/light and Polish previews rendered at release settings. Live Windows UI Automation exercised profile save, export and import through the native dialogs, loading, reset, undo, and redo. Exported profiles excluded the test pins. The two picker processes used 55.23 MiB and 54.46 MiB respectively and exited after the selection. The main process stayed at 41 GDI objects after both dialogs.
+- Formatting, workspace Clippy, all 155 tests, and the release build passed with `RUSTFLAGS=-Dwarnings`. The 3,770,880-byte release executable has SHA-256 `ecf2f27cae4387a69f9259cc695019322eb90498221d7d558d8daf5b11e3b0e2`.
+- At 120 Hz, paired eight-second sweeps of 1,920 posted pointer messages produced whole-desktop DWM FrameId p95 intervals of 8.61 ms before and 8.74 ms after, with no observed intervals above 12.5 ms in either run. These are desktop pacing samples, not input-to-photon measurements. The final release also passed the live pin-reorder check and eight interrupted panel cycles.
+- The installed release and guard restarted from `%LOCALAPPDATA%\Programs\Tusky\tusky.exe`. After 30 seconds of settling and a 10-second idle window, they used **66.12 MiB combined WS** (65.80 main + 0.32 guard), 22.35 MiB combined private bytes, and 31.25 ms main CPU. The restart preserved the configuration and all existing stash entries. The prior executable and data snapshots are in `target\motion-baseline\live-backup-20261227-003212`.
 
 ### 3. Tusky Chameleon — `Not started`
 - **Primary skills:** `tusky-color-science`, `rust-memory-optimization`

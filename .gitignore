@@ -9,11 +9,14 @@
 *.pem
 *.key
 
-# Runtime & user state artifacts
+# Runtime, trace & user state artifacts
 config.toml
 crash.txt
 taskbar.txt
 update.json
+notes.md
+*.etl
+*.tusky-profile
 *.before-tusky
 *.log
 *.tmp

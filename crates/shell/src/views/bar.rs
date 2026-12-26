@@ -522,7 +522,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon_r, draw, magnify: true });
-            if !t.windows.is_empty() {
+            if st.cfg.bar.running_indicators && !t.windows.is_empty() {
                 let w = if on {
                     16.0
                 } else if t.windows.len() > 1 {

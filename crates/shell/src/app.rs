@@ -10,7 +10,6 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, Edge, Glass, Hide, Island, Lang, MotionPreset, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -221,6 +220,7 @@ impl App {
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
+        st.studio = crate::studio::Studio::load();
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -806,6 +806,7 @@ impl App {
     pub fn message(&mut self, m: Msg) {
         let st = &mut self.st;
         match m {
+            Msg::Profile(result) => self.profile_result(result),
             Msg::Key(k) => self.key(k),
             Msg::Track(t) => {
                 let new = t.as_ref().and_then(|t| t.cover.clone());
@@ -987,16 +988,18 @@ impl App {
             }
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
-                if matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Settings(_))) {
-                    st.studio_wall = st.wallpaper.as_deref().map(preview_thumb);
+                st.studio_filter = None;
+                if st.cfg.look.glass == Glass::Wallpaper && !blurred.is_empty() {
+                    self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
                 }
-                self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
                 let accent = accent.unwrap_or(smooth_core::color::rgb(0x7aa2f7));
                 let glass = !self.walls.is_empty();
                 if accent != st.accent || glass {
                     st.accent = accent;
                     self.look();
                     self.restyle_with(true);
+                } else {
+                    self.studio_preview();
                 }
                 self.dirty |= topic::WALL;
             }
@@ -1026,7 +1029,6 @@ impl App {
             Theme::Light => false,
             Theme::Auto => sys.dark,
         };
-        let accent = Color::parse(&cfg.look.accent).unwrap_or(self.st.accent);
         self.motion = Motion {
             style: if cfg.look.style == MotionStyle::Calm { Style::Calm } else { Style::Springy },
             speed: match cfg.look.speed {
@@ -1046,7 +1048,7 @@ impl App {
             speed_scale: cfg.look.motion_speed,
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = cfg.look.palette(dark, self.st.accent);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1057,11 +1059,25 @@ impl App {
     }
     pub fn restyle_with(&mut self, animate: bool) {
         let solid = self.solid();
+        self.studio_preview();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| self.st.cfg.look.glass == Glass::Wallpaper);
             let _ = s.restyle(&self.st, self.motion, solid, wall, animate);
         }
         self.dirty = topic::ALL;
+    }
+    fn studio_preview(&mut self) {
+        let look = &self.st.cfg.look;
+        if self.solid() || !matches!(self.panel(), Some(What::Settings(_))) {
+            self.st.studio_wall = None;
+            self.st.studio_filter = None;
+            return;
+        }
+        let filter = (look.blur, look.saturation);
+        if self.st.studio_filter != Some(filter) {
+            self.st.studio_wall = self.st.wallpaper.as_deref().map(|b| preview_thumb(b, filter));
+            self.st.studio_filter = Some(filter);
+        }
     }
     pub fn wallpaper(&self) {
         let v = if self.st.cfg.look.glass == Glass::Wallpaper { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
@@ -1411,6 +1427,7 @@ impl App {
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.studio_preview();
         self.passing = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
@@ -1435,6 +1452,7 @@ impl App {
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
         self.shown.panel = Some(Panel { what, monitor, from });
+        self.studio_preview();
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
@@ -1489,7 +1507,6 @@ impl App {
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
-                self.st.studio_wall = self.st.wallpaper.as_deref().map(preview_thumb);
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
             }
@@ -1507,9 +1524,7 @@ impl App {
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
-        if matches!(p.what, What::Settings(_)) {
-            self.st.studio_wall = None;
-        }
+        self.studio_preview();
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
         self.focus = None;
         self.soft = false;
@@ -1791,6 +1806,14 @@ impl App {
 
     /// Change the settings and do whatever follows from the change.
     pub fn set(&mut self, f: impl FnOnce(&mut Config)) {
+        self.set_config(f, true);
+    }
+
+    pub fn set_from_history(&mut self, f: impl FnOnce(&mut Config)) {
+        self.set_config(f, false);
+    }
+
+    fn set_config(&mut self, f: impl FnOnce(&mut Config), record: bool) {
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
         self.st.cfg.repair();
@@ -1798,8 +1821,16 @@ impl App {
         if was == now {
             return;
         }
+        if record && (was.look != now.look || was.bar != now.bar || was.general.size != now.general.size) {
+            use smooth_core::profiles::Appearance;
+            let before = Appearance::capture(&was);
+            if before != Appearance::capture(&now) {
+                self.st.studio.record(before);
+            }
+        }
         self.unsaved.config = true;
-        self.after(Tick::Save, 400);
+        self.later(Tick::Save, 400);
+        let tuning = matches!(&self.grab, crate::input::Grab::Slide(Slide::Studio(_) | Slide::Tint | Slide::IconSize | Slide::IslandGap | Slide::EdgeMargin, ..));
         let restart = was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens;
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
@@ -1807,9 +1838,12 @@ impl App {
             }
             self.look();
             if was.look.glass != now.look.glass {
+                if now.look.glass != Glass::Wallpaper {
+                    self.walls.clear();
+                }
                 self.wallpaper();
             }
-            if !restart {
+            if !restart && !tuning {
                 self.after(Tick::Restyle, 25);
             }
         }
@@ -1829,7 +1863,7 @@ impl App {
             self.take_over();
             self.look_around();
         }
-        if was.bar.icon_size != now.bar.icon_size || was.bar.edge_margin != now.bar.edge_margin {
+        if was.bar.icon_size != now.bar.icon_size || was.bar.edge_margin != now.bar.edge_margin || was.bar.padding != now.bar.padding {
             self.look_around();
             // Avoid spawning `--strip` on every pixel of a slider drag.
             if matches!(self.grab, crate::input::Grab::Slide(..)) {
@@ -1870,7 +1904,11 @@ impl App {
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify {
             self.after(Tick::Restyle, 0);
         }
-        self.dirty = topic::ALL;
+        if tuning {
+            self.after(Tick::Restyle, 42);
+        } else {
+            self.dirty = topic::ALL;
+        }
     }
 
     pub fn save(&mut self) {
@@ -1926,12 +1964,12 @@ impl App {
 }
 
 /// Downscale a wallpaper thumbnail for Studio's compact dock preview (≤ 240×72 px, ~69 KB).
-fn preview_thumb(b: &Bitmap) -> Rc<Bitmap> {
+pub(crate) fn preview_thumb(b: &Bitmap, (blur, saturation): (f32, f32)) -> Rc<Bitmap> {
     let (max_w, max_h) = (240u32, 72u32);
-    if b.w == 0 || b.h == 0 || (b.w <= max_w && b.h <= max_h) {
-        return Bitmap::new(b.w.max(1), b.h.max(1), if b.bgra.is_empty() { vec![0, 0, 0, 0] } else { b.bgra.clone() });
+    if b.w == 0 || b.h == 0 {
+        return Bitmap::new(1, 1, vec![0, 0, 0, 0]);
     }
-    let scale = (max_w as f32 / b.w as f32).min(max_h as f32 / b.h as f32);
+    let scale = (max_w as f32 / b.w as f32).min(max_h as f32 / b.h as f32).min(1.0);
     let tw = ((b.w as f32 * scale).round() as u32).clamp(1, max_w);
     let th = ((b.h as f32 * scale).round() as u32).clamp(1, max_h);
     let mut out = Vec::with_capacity((tw * th * 4) as usize);
@@ -1943,7 +1981,22 @@ fn preview_thumb(b: &Bitmap) -> Rc<Bitmap> {
             out.extend_from_slice(&b.bgra[i..i + 4]);
         }
     }
-    Bitmap::new(tw, th, out)
+    if saturation != 100.0 {
+        let amount = saturation / 100.0;
+        for pixel in out.as_chunks_mut::<4>().0 {
+            let gray = f32::from(pixel[0]) * 0.0722 + f32::from(pixel[1]) * 0.7152 + f32::from(pixel[2]) * 0.2126;
+            let alpha = f32::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel = (gray + (f32::from(*channel) - gray) * amount).round().clamp(0.0, alpha) as u8;
+            }
+        }
+    }
+    let mut preview = os::image::Pixels { w: tw, h: th, bgra: out };
+    let blur = (blur / 3.0).round() as usize;
+    if blur > 0 {
+        preview.blur(blur);
+    }
+    Bitmap::new(tw, th, preview.bgra)
 }
 
 /// Start the interface and stay in it until the end.
