@@ -370,8 +370,14 @@ impl IRawElementProviderFragment_Impl for Item_Impl {
     fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
         unsafe {
             let a = SafeArrayCreateVector(VT_I4, 0, 2);
+            if a.is_null() {
+                return Err(E_OUTOFMEMORY.into());
+            }
             for (i, v) in [UiaAppendRuntimeId as i32, self.id as i32].iter().enumerate() {
-                SafeArrayPutElement(a, &(i as i32), v as *const i32 as _)?;
+                if let Err(e) = SafeArrayPutElement(a, &(i as i32), v as *const i32 as _) {
+                    let _ = windows::Win32::System::Ole::SafeArrayDestroy(a);
+                    return Err(e);
+                }
             }
             Ok(a)
         }

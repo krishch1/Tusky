@@ -86,8 +86,12 @@ impl Profile {
 }
 
 fn set_limit<T>(path: &Path, max: u64, decode: impl FnOnce(&[u8]) -> io::Result<T>) -> io::Result<T> {
+    let file = std::fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Studio profile path is not a regular file"));
+    }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+    file.take(max + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "Studio profile storage is too large"));
     }

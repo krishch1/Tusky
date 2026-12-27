@@ -50,8 +50,9 @@ pub fn now() -> i64 {
 const EPOCH: i64 = 11_644_473_600;
 /// Seconds of local time for a moment in UTC, daylight saving included.
 pub fn to_local(utc: i64) -> i64 {
+    let Some(t) = utc.checked_add(EPOCH).and_then(|s| s.checked_mul(10_000_000)).filter(|&t| t >= 0) else { return utc };
     unsafe {
-        let t = ((utc + EPOCH) * 10_000_000) as u64;
+        let t = t as u64;
         let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
         let (mut s, mut l, mut out) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
         if FileTimeToSystemTime(&ft, &mut s).is_err() || SystemTimeToTzSpecificLocalTime(None, &s, &mut l).is_err() || SystemTimeToFileTime(&l, &mut out).is_err() {
@@ -68,11 +69,16 @@ pub fn reg_u32(root: HKEY, path: &str, name: &str) -> Option<u32> {
     let (mut v, mut n) = (0u32, 4u32);
     unsafe { RegGetValueW(root, &HSTRING::from(path), &HSTRING::from(name), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) }.is_ok().then_some(v)
 }
+const MAX_REG_BYTES: u32 = 1 << 20;
+
 pub fn reg_bytes(root: HKEY, path: &str, name: &str) -> Option<Vec<u8>> {
     let (path, name) = (HSTRING::from(path), HSTRING::from(name));
     unsafe {
         let mut n = 0u32;
         RegGetValueW(root, &path, &name, RRF_RT_ANY, None, None, Some(&mut n)).ok().ok()?;
+        if n > MAX_REG_BYTES {
+            return None;
+        }
         let mut v = vec![0u8; n as usize];
         RegGetValueW(root, &path, &name, RRF_RT_ANY, None, Some(v.as_mut_ptr() as _), Some(&mut n)).ok().ok()?;
         v.truncate(n as usize);
@@ -232,6 +238,9 @@ pub fn edit(path: &str) -> bool {
 }
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
+    if path.contains(['"', '\0', '\r', '\n']) {
+        return;
+    }
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
 
@@ -357,5 +366,10 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn extreme_utc_does_not_overflow() {
+        assert_eq!(super::to_local(i64::MAX), i64::MAX);
+        assert_eq!(super::to_local(i64::MIN), i64::MIN);
     }
 }

@@ -17,15 +17,28 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Blocks, so call it on its own thread.
 pub fn file() -> Option<String> {
-    unsafe {
-        CoUninitialize();
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(tr("Picture"));
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") }]).ok()?;
-        d.Show(None).ok()?;
-        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
-    }
+    // Run on a dedicated STA thread so we never disturb the caller thread's COM apartment.
+    let label = tr("Picture");
+    std::thread::Builder::new()
+        .name("icon dialog".into())
+        .spawn(move || unsafe {
+            if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+                return None;
+            }
+            let out = (|| {
+                let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+                let name = HSTRING::from(label);
+                d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") }]).ok()?;
+                d.Show(None).ok()?;
+                d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+            })();
+            CoUninitialize();
+            out
+        })
+        .ok()?
+        .join()
+        .ok()
+        .flatten()
 }
 
 pub fn profile(link: &Link, export: Option<smooth_core::profiles::Profile>) {
@@ -121,6 +134,9 @@ const DROPPED: u8 = 3;
 fn under(x: i32, y: i32) -> Color {
     unsafe {
         let dc = GetDC(None);
+        if dc.is_invalid() {
+            return smooth_core::color::Color::BLACK;
+        }
         let c = GetPixel(dc, x, y).0;
         ReleaseDC(None, dc);
         smooth_core::color::rgb((c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff))
@@ -135,7 +151,7 @@ fn finish(state: u8) -> LRESULT {
 // function. So it only writes down where the pointer is.
 unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
-        if code == HC_ACTION as i32 && STATE.load(SeqCst) == LOOKING {
+        if code == HC_ACTION as i32 && l.0 != 0 && STATE.load(SeqCst) == LOOKING {
             let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
             AT.store((p.x as i64) << 32 | p.y as u32 as i64, SeqCst);
             match w.0 as u32 {
@@ -151,7 +167,7 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 unsafe extern "system" fn keys(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
-        if code == HC_ACTION as i32 && (*(l.0 as *const KBDLLHOOKSTRUCT)).vkCode == VK_ESCAPE.0 as u32 {
+        if code == HC_ACTION as i32 && l.0 != 0 && (*(l.0 as *const KBDLLHOOKSTRUCT)).vkCode == VK_ESCAPE.0 as u32 {
             return finish(DROPPED);
         }
         CallNextHookEx(None, code, w, l)

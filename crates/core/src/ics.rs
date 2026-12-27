@@ -130,9 +130,12 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
         }
         true
     };
-    // Bounded: 200 years of daily events.
+    // Bounded: 200 years of daily events; guard INTERVAL against arithmetic overflow.
     for i in 0..73_000i64 {
-        let k = i * step;
+        let Some(k) = i.checked_mul(step) else { break };
+        if k > 73_000 {
+            break;
+        }
         let go = match freq {
             "DAILY" => emit(d0.add(k)),
             "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
@@ -255,5 +258,6 @@ mod tests {
     fn garbage_is_harmless() {
         assert!(events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", Date::new(2026, 1, 1), Date::new(2026, 2, 1), &|x| x)
             .is_empty());
+        assert_eq!(events("BEGIN:VEVENT\nSUMMARY:x\nDTSTART:20261201T090000\nRRULE:FREQ=DAILY;INTERVAL=9999999999999999\nEND:VEVENT", Date::new(2026, 12, 1), Date::new(2026, 12, 5), &|x| x).len(), 1);
     }
 }

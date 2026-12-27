@@ -6,14 +6,24 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+const MAX_STORE_BYTES: u64 = 16 << 20;
+
 /// The text of a file, or `None` if there is no such file. What the program cannot read it would
 /// replace with the next save, so a file that is busy is tried again, and one that is not proper
 /// text is copied to `.bad` first.
 pub fn read(path: &Path) -> Option<String> {
     for wait in [0, 50, 150, 400, 900] {
         std::thread::sleep(std::time::Duration::from_millis(wait));
-        match std::fs::read(path) {
-            Ok(b) => {
+        match std::fs::File::open(path) {
+            Ok(f) => {
+                use std::io::Read;
+                if !f.metadata().ok().is_some_and(|m| m.is_file() && m.len() <= MAX_STORE_BYTES) {
+                    return None;
+                }
+                let mut b = Vec::new();
+                if f.take(MAX_STORE_BYTES + 1).read_to_end(&mut b).is_err() || b.len() as u64 > MAX_STORE_BYTES {
+                    return None;
+                }
                 if let Some(b) = b.strip_prefix(&[0xff, 0xfe]) {
                     // What Notepad calls Unicode.
                     return Some(String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()));

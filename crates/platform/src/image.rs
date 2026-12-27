@@ -19,6 +19,9 @@ impl std::fmt::Debug for Pixels {
     }
 }
 
+const MAX_DIM: u32 = 16_384;
+const MAX_PIXELS: usize = 36_000_000;
+
 impl Pixels {
     pub fn rgba(&self) -> Vec<u8> {
         self.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
@@ -26,11 +29,13 @@ impl Pixels {
     /// Shrink by averaging; used for colour extraction and blurring.
     pub fn shrink(&self, w: u32, h: u32) -> Pixels {
         let (w, h) = (w.clamp(1, self.w.max(1)), h.clamp(1, self.h.max(1)));
-        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        let mut out = Vec::with_capacity((w as usize).saturating_mul(h as usize).saturating_mul(4));
         for y in 0..h {
-            let (y0, y1) = (y * self.h / h, ((y + 1) * self.h / h).max(y * self.h / h + 1));
+            let y0 = ((y as u64 * self.h as u64) / h as u64) as u32;
+            let y1 = (((y as u64 + 1) * self.h as u64) / h as u64).max(y0 as u64 + 1) as u32;
             for x in 0..w {
-                let (x0, x1) = (x * self.w / w, ((x + 1) * self.w / w).max(x * self.w / w + 1));
+                let x0 = ((x as u64 * self.w as u64) / w as u64) as u32;
+                let x1 = (((x as u64 + 1) * self.w as u64) / w as u64).max(x0 as u64 + 1) as u32;
                 let mut s = [0u32; 4];
                 for yy in y0..y1 {
                     for p in self.bgra[((yy * self.w + x0) * 4) as usize..((yy * self.w + x1) * 4) as usize].as_chunks::<4>().0 {
@@ -90,10 +95,15 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
             s.Initialize(&src, w, h, WICBitmapInterpolationModeFant)?;
             src = s.cast()?;
         }
+        if w > MAX_DIM || h > MAX_DIM || (w as usize).checked_mul(h as usize).is_none_or(|px| px > MAX_PIXELS) {
+            return Err(E_INVALIDARG.into());
+        }
+        let stride = w.checked_mul(4).ok_or_else(|| Error::from(E_INVALIDARG))?;
+        let len = (stride as usize).checked_mul(h as usize).ok_or_else(|| Error::from(E_INVALIDARG))?;
         let c = f.CreateFormatConverter()?;
         c.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let mut bgra = vec![0u8; w as usize * h as usize * 4];
-        c.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
+        let mut bgra = vec![0u8; len];
+        c.CopyPixels(std::ptr::null(), stride, &mut bgra)?;
         Ok(Pixels { w, h, bgra })
     }
 }
@@ -155,16 +165,23 @@ pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
         if GetObjectW(b.into(), size_of::<BITMAP>() as i32, Some(&mut m as *mut _ as _)) == 0 || m.bmWidth <= 0 || m.bmHeight == 0 {
             return None;
         }
-        let (w, h) = (m.bmWidth, m.bmHeight.abs());
+        let (w, h) = (m.bmWidth as u32, m.bmHeight.unsigned_abs());
+        if w > MAX_DIM || h > MAX_DIM || (w as usize).checked_mul(h as usize).is_none_or(|px| px > MAX_PIXELS) {
+            return None;
+        }
+        let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
         let mut bi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() },
+            bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w as i32, biHeight: -(h as i32), biPlanes: 1, biBitCount: 32, ..Default::default() },
             ..Default::default()
         };
-        let mut bgra = vec![0u8; w as usize * h as usize * 4];
+        let mut bgra = vec![0u8; len];
         let dc = GetDC(None);
-        let n = GetDIBits(dc, b, 0, h as u32, Some(bgra.as_mut_ptr() as _), &mut bi, DIB_RGB_COLORS);
+        if dc.is_invalid() {
+            return None;
+        }
+        let n = GetDIBits(dc, b, 0, h, Some(bgra.as_mut_ptr() as _), &mut bi, DIB_RGB_COLORS);
         ReleaseDC(None, dc);
-        (n != 0).then_some(Pixels { w: w as u32, h: h as u32, bgra })
+        (n != 0).then_some(Pixels { w, h, bgra })
     }
 }
 fn premultiply(p: &mut Pixels) {

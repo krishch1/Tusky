@@ -2,6 +2,21 @@
 
 The section matching each tag becomes the GitHub release notes and what Tusky shows before updating, written in plain language.
 
+## 0.2.1
+
+Security and reliability hardening release following a workspace-wide code audit.
+
+### Security & Reliability
+
+- **Bounded memory & input validation:** Added size and dimension caps for clipboard reads, image decoding/conversion, registry reads, config/profile storage files, notification-area icon entries, and updater verification output.
+- **Transport hardening:** Enforced TLS 1.2/1.3 in WinHTTP, blocked HTTPS-to-HTTP redirect downgrades (preserving GitHub HTTPS release downloads), added upfront `Content-Length` checks, strict response-size enforcement, and URL component bounds validation.
+- **Native safety & leak fixes:** Freed global handles on clipboard and OLE drag error paths, cleaned up failed GDI region and UI Automation `SafeArray` allocations, added `catch_unwind` guards around Win32 window procedures, added null/length checks across window, hook, and version callbacks, moved the icon picker dialog onto a dedicated STA thread, cached the `powrprof.dll` handle, and reaped timed-out taskbar helper processes.
+- **Path, updater & parser fixes:** Rejected unsafe characters on Explorer reveal paths and `..` segments on stash cleanup, tightened updater staging (`create_new`) and `gh` API path validation, scoped foreground permission grants to the target process, fixed a Unicode index bug in MSI command rewriting, and guarded recurrence interval overflow.
+
+### Credits
+
+- Based on [Smooth](https://github.com/fursonek/smooth) (`0.4.1`), licensed under GPL-3.0-only.
+
 ## 0.2.0
 
 Major update adding **Motion 2.0**, the redesigned **Tusky Studio**, advanced glass and layout customization, named appearance profiles with undo/redo, and tighter memory and responsiveness across the dock.

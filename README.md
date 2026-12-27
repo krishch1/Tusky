@@ -10,7 +10,7 @@
 
 Tusky is a native Windows 11 shell built on `Windows.UI.Composition`, Direct2D, Direct3D 11 (WARP-first), and Win32/WinRT — no Electron, no WebView2, no browser engine, and no background service polling on a frame loop.
 
-> **Release `v0.2.0`.** `tusky.exe --try` runs safely beside the Windows taskbar without hiding it or intercepting shortcuts.
+> **Release `v0.2.1`.** `tusky.exe --try` runs safely beside the Windows taskbar without hiding it or intercepting shortcuts.
 
 <p align="center">
   <img src="docs/images/settings-look-dark.png" width="49%" alt="Tusky Studio Appearance page in dark theme">
@@ -70,7 +70,7 @@ Presets update layout, edge, auto-hide, material, colors, and motion while prese
 
 ## Download & Installation
 
-Download `tusky.exe` and `tusky.exe.sha256` from the **[v0.2.0 Release](https://github.com/krishch1/Tusky/releases/tag/v0.2.0)** (or [latest release](https://github.com/krishch1/Tusky/releases/latest)) for **Windows 11 x64**.
+Download `tusky.exe` and `tusky.exe.sha256` from the **[v0.2.1 Release](https://github.com/krishch1/Tusky/releases/tag/v0.2.1)** (or [latest release](https://github.com/krishch1/Tusky/releases/latest)) for **Windows 11 x64**.
 
 ```powershell
 # Optional integrity check

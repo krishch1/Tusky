@@ -42,17 +42,32 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
         WinHttpCrackUrl(&wide, 0, &mut u)?;
         // Nothing the shell fetches has a reason to travel unencrypted.
-        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTPS {
+        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTPS || u.lpszHostName.0.is_null() || u.dwHostNameLength == 0 {
             return Err(E_INVALIDARG.into());
         }
         let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
-        let path = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszUrlPath.0, wide.as_ptr_range().end.offset_from(u.lpszUrlPath.0) as usize));
+        let path = if u.lpszUrlPath.0.is_null() {
+            HSTRING::from("/")
+        } else {
+            let start = u.lpszUrlPath.0 as usize;
+            let base = wide.as_ptr() as usize;
+            let end = wide.as_ptr_range().end as usize;
+            if start < base || start > end {
+                return Err(E_INVALIDARG.into());
+            }
+            HSTRING::from_wide(std::slice::from_raw_parts(u.lpszUrlPath.0, (end - start) / size_of::<u16>()))
+        };
         let agent = HSTRING::from(concat!("Tusky/", env!("CARGO_PKG_VERSION")));
         let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
+        let protos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+        let _ = WinHttpSetOption(Some(s.0), WINHTTP_OPTION_SECURE_PROTOCOLS, Some(&protos.to_ne_bytes()));
+        let policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+        let _ = WinHttpSetOption(Some(s.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy.to_ne_bytes()));
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        let _ = WinHttpSetOption(Some(r.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy.to_ne_bytes()));
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
@@ -60,13 +75,26 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         if code != 200 {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
+        let mut len_buf = [0u16; 32];
+        let mut len_bytes = size_of_val(&len_buf) as u32;
+        if WinHttpQueryHeaders(r.0, WINHTTP_QUERY_CONTENT_LENGTH, None, Some(len_buf.as_mut_ptr() as _), &mut len_bytes, std::ptr::null_mut()).is_ok() {
+            let chars = (len_bytes as usize / 2).min(len_buf.len());
+            if let Ok(len) = String::from_utf16_lossy(&len_buf[..chars]).trim().parse::<usize>() {
+                if len > limit {
+                    return Err(E_INVALIDARG.into());
+                }
+            }
+        }
         let mut out = vec![];
         let mut b = [0u8; 16384];
         loop {
             let mut n = 0;
             WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
-            if n == 0 || out.len() > limit {
+            if n == 0 {
                 break;
+            }
+            if out.len().saturating_add(n as usize) > limit {
+                return Err(E_INVALIDARG.into());
             }
             out.extend_from_slice(&b[..n as usize]);
             so_far(out.len());

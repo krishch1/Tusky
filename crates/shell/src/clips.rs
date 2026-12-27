@@ -102,7 +102,8 @@ impl App {
         let ours = file("stash");
         for p in gone {
             let path = std::path::Path::new(&p);
-            if path.starts_with(&ours) {
+            let safe = !path.components().any(|c| matches!(c, std::path::Component::ParentDir)) && path.starts_with(&ours);
+            if safe {
                 let mut icons = self.st.icons.borrow_mut();
                 icons.remove(&format!("preview:{p}"));
                 icons.remove(&format!("{BIG}{p}"));
@@ -234,7 +235,7 @@ impl App {
         let clip = match k {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Some(clipboard::Clip::Text(t.clone())),
             StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
-            StashKind::Image(p) => std::fs::read(p).ok().map(clipboard::Clip::Png),
+            StashKind::Image(p) => std::fs::metadata(p).ok().filter(|m| m.is_file() && m.len() <= 32 << 20).and_then(|_| std::fs::read(p).ok()).map(clipboard::Clip::Png),
         };
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),

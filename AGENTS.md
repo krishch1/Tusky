@@ -22,7 +22,7 @@ Read `SKILL.md` only when matched; load `references/` progressively. Do **not** 
 | **Tusky Studio (native UI)** | `tusky-ui-design` | `tusky-native-windows`; `--render` + live visual checks (**never** activate Vercel/React/CSS skills unless working on a separate website) |
 | **Tusky Chameleon (color)** | `tusky-color-science` | `rust-memory-optimization` / `rust-performance` for extraction/cache paths |
 | **Performance & RAM gate** | `tusky-performance` | `rust-performance` or `rust-memory-optimization` (Windows/ETW overrides Linux tool tips) |
-| **Security & final review** | `differential-review` (Trail of Bits) | `sharp-edges`, `superpowers:verification-before-completion` (focus on FFI, native handles, `unsafe`, updater SHA-256) |
+| **Security & final review** | `security-audit` (guidance / diff review by default) or `differential-review` | `sharp-edges`, `superpowers:verification-before-completion` (focus on FFI, native handles, `unsafe`, updater SHA-256, TOML/profile parsing) |
 
 ## Token Discipline (Hydrogen Budget)
 - Default to **1 primary domain skill** per task; add supporting skills only for concrete gaps.
@@ -31,3 +31,14 @@ Read `SKILL.md` only when matched; load `references/` progressively. Do **not** 
 - Use `caveman` for concise status updates and summaries; never compress away safety findings, `unsafe` invariants, exact errors, test failures, or rollback steps.
 - Avoid redundant subagents and duplicate code-review passes; keep handoff notes short and factual.
 - Project-local skills live in `.agents/skills/` and are development-time resources only (never runtime dependencies). See `.agents/MANIFEST.md` for pinned sources, licenses, and rollback steps.
+
+## Security Audit Profile (Focused, Sequential, Low-Token)
+- Skill: `.agents/skills/security-audit/` (Cloudflare `security-audit-skill`, MIT, pinned `ff8913ca900023b4b50b7d0db54fb9c321d7d29f`). Default to **guidance mode** or **diff review** (`--request change`); never start a full audit without explicit approval.
+- Always pass `--exclude .agents` to `advise.cjs` / `unit-review/plan-units.cjs` so skill files are excluded from Tusky's unit count.
+- **Sequential & scoped:** run **`--parallel 1`** at effort `medium` (unless `high` is explicitly requested). Audit high-risk boundaries one slice at a time instead of all 18 units at once:
+  1. `crates/platform` (Win32/WinRT, taskbar worker, clipboard, hooks, SQLite)
+  2. `crates/shell/src/update.rs`, `pick.rs`, `guard.rs`, `win.rs`, `install.rs` (updater SHA-256, picker IPC, guard, autostart)
+  3. `crates/compose` (`unsafe` D3D11/D2D/Composition)
+  4. `crates/core/src/config.rs`, `profiles.rs`, `store.rs` (TOML/profile parsing, atomic saves)
+- Require explicit user approval before launching reviewer agents, sending public package names to OSV (`deps/scan-deps.cjs --yes`), or fetching dependency archives.
+- Keep reports/baselines **outside** the repo (default `~/security-audit-skill/tusky/run-<N>`); never commit unfixed findings. On Windows without a container/VM, prefer read-only unit/diff review (no target code execution).

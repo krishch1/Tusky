@@ -90,6 +90,8 @@ const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
+const MAX_ICONS: usize = 256;
+
 /// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
 fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> Option<bool> {
     let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
@@ -105,6 +107,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
         }),
         ADD | MODIFY => {
             if r.what == MODIFY && at.is_none() {
+                return None;
+            }
+            if at.is_none() && list.len() >= MAX_ICONS {
                 return None;
             }
             let i = at.unwrap_or_else(|| {
@@ -162,15 +167,22 @@ fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 const RAISE: usize = 1;
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { proc_inner(h, m, w, l) })).unwrap_or(LRESULT(0))
+}
+
+unsafe fn proc_inner(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
             WM_COPYDATA => {
-                let c = &*(l.0 as *const COPYDATASTRUCT);
                 let through = forward(m, w, l);
+                if l.0 == 0 {
+                    return through;
+                }
+                let c = &*(l.0 as *const COPYDATASTRUCT);
                 if c.dwData != 1 || c.lpData.is_null() {
                     return through;
                 }
-                let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                let bytes = std::slice::from_raw_parts(c.lpData as *const u8, (c.cbData as usize).min(1024));
                 let Some(r) = parse(bytes) else { return through };
                 let mut ok = through;
                 let mut events = vec![];
@@ -377,5 +389,10 @@ mod tests {
         assert_eq!(parse(&[]), None);
         assert_eq!(parse(&[1; 40]), None);
         assert!(parse(&wire(ADD, 1, 0, "a")[..40]).is_some_and(|r| r.tip.is_empty()));
+        let mut l = vec![];
+        for i in 0..MAX_ICONS + 10 {
+            let _ = apply(&mut l, &parse(&wire(ADD, i as u32, 0, "x")).unwrap(), |_| None);
+        }
+        assert_eq!(l.len(), MAX_ICONS);
     }
 }

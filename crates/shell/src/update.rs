@@ -46,6 +46,9 @@ pub fn clean() {
 /// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
 /// Smooth itself never sees a password or a token.
 fn gh(args: &[&str]) -> Option<Vec<u8>> {
+    if args.iter().any(|a| a.starts_with('-') && *a != "-H") {
+        return None;
+    }
     let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
     out.status.success().then_some(out.stdout)
 }
@@ -88,8 +91,9 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     };
     let b = match web::fetch(&r.url, LARGEST as usize, part) {
         Err(e) if web::missing(&e) => {
-            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
-            gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
+            let prefix = format!("repos/{REPO}/releases/assets/");
+            let path = r.api.strip_prefix("https://api.github.com/").filter(|p| p.starts_with(&prefix) && !p.contains(char::is_whitespace)).ok_or_else(|| e.message())?;
+            gh(&["-H", "Accept: application/octet-stream", path]).ok_or_else(|| e.message())?
         }
         b => b.map_err(|e| e.message())?,
     };
@@ -103,7 +107,8 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     let (new, old) = (new(exe), old(exe));
     let write = || {
         use std::io::Write;
-        let mut f = std::fs::File::create(&new)?;
+        let _ = std::fs::remove_file(&new);
+        let mut f = std::fs::File::create_new(&new)?;
         f.write_all(bytes)?;
         f.sync_all()
     };
@@ -127,14 +132,20 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
 }
 /// What a program answers to `--version`, if it does so within a moment.
 fn says(exe: &Path) -> Option<String> {
+    use std::io::Read;
     let mut p = Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
     // Whoever looks for viruses wants to see a new program first, and may take a while.
     let end = wait(&mut p, Duration::from_secs(20));
     if end.is_none() {
         let _ = p.kill();
+        let _ = p.wait();
+        return None;
     }
-    let out = p.wait_with_output().ok()?;
-    end.filter(|ok| *ok).map(|_| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let mut buf = Vec::new();
+    if let Some(out) = p.stdout.take() {
+        let _ = out.take(4096).read_to_end(&mut buf);
+    }
+    end.filter(|ok| *ok).map(|_| String::from_utf8_lossy(&buf).trim().to_string())
 }
 /// `Some(true)`: it has ended well. `None`: it is still running after that time.
 fn wait(p: &mut Child, time: Duration) -> Option<bool> {

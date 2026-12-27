@@ -114,6 +114,10 @@ fn call_message() -> u32 {
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { proc_inner(h, m, w, l) })).unwrap_or(LRESULT(0))
+}
+
+unsafe fn proc_inner(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         let me = id(h);
         let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
@@ -181,9 +185,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_POWERBROADCAST => match w.0 as u32 {
                 PBT_APMRESUMEAUTOMATIC => push(Ev::Resumed),
                 PBT_POWERSETTINGCHANGE => {
-                    let s = &*(l.0 as *const POWERBROADCAST_SETTING);
-                    if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
-                        push(Ev::Visible(s.Data[0] != 0));
+                    if l.0 != 0 {
+                        let s = &*(l.0 as *const POWERBROADCAST_SETTING);
+                        if s.DataLength >= 1 && s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE {
+                            push(Ev::Visible(s.Data[0] != 0));
+                        }
                     }
                 }
                 _ => push(Ev::Power),
@@ -260,7 +266,10 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
         let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
-        SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
+        let empty = CreateRectRgn(0, 0, 0, 0);
+        if !empty.is_invalid() && SetWindowRgn(input, Some(empty), false) == 0 {
+            let _ = DeleteObject(empty.into());
+        }
         for h in [show, input] {
             let on = BOOL(1);
             use windows::Win32::Graphics::Dwm::*;
@@ -275,12 +284,19 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
 pub fn region(input: isize, boxes: &[(i32, i32, i32, i32, i32)]) {
     unsafe {
         let all = CreateRectRgn(0, 0, 0, 0);
+        if all.is_invalid() {
+            return;
+        }
         for (l, t, r, b, q) in boxes {
             let one = CreateRoundRectRgn(*l, *t, *r + 1, *b + 1, *q * 2, *q * 2);
-            CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
-            let _ = DeleteObject(one.into());
+            if !one.is_invalid() {
+                CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
+                let _ = DeleteObject(one.into());
+            }
         }
-        SetWindowRgn(hwnd(input), Some(all), false);
+        if SetWindowRgn(hwnd(input), Some(all), false) == 0 {
+            let _ = DeleteObject(all.into());
+        }
     }
 }
 pub fn visible(h: isize, on: bool) {
@@ -353,9 +369,11 @@ pub fn there() -> bool {
 pub fn call(c: Call) -> Option<u32> {
     unsafe {
         let h = FindWindowW(HOST, &home()).ok()?;
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid != 0 {
+            let _ = AllowSetForegroundWindow(pid);
+        }
         PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
     }
 }

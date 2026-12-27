@@ -492,12 +492,12 @@ pub fn describe(exe: &str) -> String {
         let mut b = vec![0u8; n as usize];
         GetFileVersionInfoW(&p, None, n, b.as_mut_ptr() as _).ok()?;
         let (mut q, mut len) = (std::ptr::null_mut(), 0u32);
-        if !VerQueryValueW(b.as_ptr() as _, w!(r"\VarFileInfo\Translation"), &mut q, &mut len).as_bool() || len < 4 {
+        if !VerQueryValueW(b.as_ptr() as _, w!(r"\VarFileInfo\Translation"), &mut q, &mut len).as_bool() || q.is_null() || len < 4 {
             return None;
         }
         let t = std::slice::from_raw_parts(q as *const u16, 2);
         let key = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\FileDescription", t[0], t[1]));
-        if !VerQueryValueW(b.as_ptr() as _, &key, &mut q, &mut len).as_bool() || len < 2 {
+        if !VerQueryValueW(b.as_ptr() as _, &key, &mut q, &mut len).as_bool() || q.is_null() || len < 2 {
             return None;
         }
         let s = text(std::slice::from_raw_parts(q as *const u16, len as usize));
