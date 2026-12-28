@@ -10,14 +10,31 @@
 
 Tusky is a native Windows 11 shell built on `Windows.UI.Composition`, Direct2D, Direct3D 11 (WARP-first), and Win32/WinRT — no Electron, no WebView2, no browser engine, and no background service polling on a frame loop.
 
-> **Release `v0.2.1`.** `tusky.exe --try` runs safely beside the Windows taskbar without hiding it or intercepting shortcuts.
+> **Release `v0.2.2`.** `tusky.exe --try` runs safely beside the Windows taskbar without hiding it or intercepting shortcuts.
 
 <p align="center">
   <img src="docs/images/settings-look-dark.png" width="49%" alt="Tusky Studio Appearance page in dark theme">
   <img src="docs/images/settings-look-light.png" width="49%" alt="Tusky Studio Appearance page in light theme">
 </p>
 
-## What’s New in v0.2.0
+## What’s New in v0.2.2 — Tusky Island
+
+- **Compact idle capsule (`Tusky Default`):** Live status dot, tabular clock, and mute/charging/low-battery indicators replacing the default greeting pill (classic pill preserved as an option and unchanged on all other 9 presets).
+- **Expandable music card:** Hover-expandable `318 × 72` capsule with rounded album artwork, marquee title, artist, compositor-driven `Wave` visualizer, hairline progress bar, and `Previous` / `Play` / `Pause` / `Next` controls.
+- **Temporary alerts & timer:** Reacts to system volume (`1.8s`) and plug/charge changes (`3s`), shows focus timer countdown with `Pause`/`Resume` and `Stop` controls, and expands smoothly into the Home panel using existing `Glass` spring morphing.
+- **Studio controls:** Toggle Tusky Island and individual activities (`Idle clock`, `Music and controls`, `Volume indicator`, `Charging indicator`, `Focus timer`, `Notifications`) under *Studio → Layout*. Full English/Polish localization and reduced-motion support.
+
+<p align="center">
+  <img src="docs/images/island-idle-dark.png" width="17%" alt="Tusky Island compact idle state">
+  <img src="docs/images/island-music-dark.png" width="29%" alt="Tusky Island expanded music controls in dark theme">
+  <img src="docs/images/island-music-light.png" width="29%" alt="Tusky Island expanded music controls in light theme">
+  <img src="docs/images/island-charging-dark.png" width="22%" alt="Tusky Island charging indicator">
+</p>
+
+## What’s New in v0.2.0–v0.2.1
+
+### Security & Reliability Hardening (`v0.2.1`)
+- Bounded memory/buffer/dimension limits across clipboard, image decoding, registry, store, profile, tray-icon, and updater paths; TLS 1.2/1.3 floor with HTTPS→HTTP redirect downgrade blocking; Win32 `catch_unwind` FFI guards, handle leak fixes, dedicated STA icon picker thread, and path/parser hardening.
 
 ### Motion 2.0
 - **Five spring presets:** `Fluid`, `Snappy`, `Elastic`, `Cinematic`, and `Minimal`, plus bounded **Stiffness**, **Damping**, and **Motion speed** tuning with one-click Reset.
@@ -70,7 +87,7 @@ Presets update layout, edge, auto-hide, material, colors, and motion while prese
 
 ## Download & Installation
 
-Download `tusky.exe` and `tusky.exe.sha256` from the **[v0.2.1 Release](https://github.com/krishch1/Tusky/releases/tag/v0.2.1)** (or [latest release](https://github.com/krishch1/Tusky/releases/latest)) for **Windows 11 x64**.
+Download `tusky.exe` and `tusky.exe.sha256` from the **[v0.2.2 Release](https://github.com/krishch1/Tusky/releases/tag/v0.2.2)** (or [latest release](https://github.com/krishch1/Tusky/releases/latest)) for **Windows 11 x64**.
 
 ```powershell
 # Optional integrity check
@@ -88,17 +105,17 @@ tusky.exe --version    # print version (stdout)
 
 > The executable is unsigned, so Windows SmartScreen may show a warning on first launch.
 
-## Verified Benchmarks (`v0.2.0`, Windows 11 Build 26300, 16 CPUs)
+## Verified Benchmarks (`v0.2.2`, Windows 11 Build 26300, 16 CPUs)
 
 Measured with `target\release\tusky.exe --try` (isolated `TUSKY_HOME`, 30 s settle, 10 s CPU window) unless noted:
 
 | Metric | Observed |
 | --- | --- |
-| Release executable (`tusky.exe`) | **3,770,880 B** (**3.60 MiB**) |
-| `split-telemetry` idle (`--try`) | **72.69 MiB** WS · **22.88 MiB** Private · **0.156%** of 1 core (`0.0156s` / 10 s) |
-| `default` idle (`--try`, runs 2–3) | **79.97–80.80 MiB** WS · **35.03–35.64 MiB** Private |
-| Installed live baseline (`main` + `--watch` guard, prior identical-logic build) | **66.12 MiB** WS (`65.80` + `0.32`) · **22.35 MiB** Private · `0.03125s` / 10 s |
-| 120 Hz DWM `FrameId` p95 during 8 s pointer sweep | **8.74 ms** (0 intervals > 12.5 ms) |
+| Release executable (`tusky.exe`) | **3,808,768 B** (**3.63 MiB**) |
+| `default` idle (`--try`, Tusky Island enabled) | **70.31 MiB** WS · **27.55 MiB** Private · **0.000%** of 1 core (`0.0000s` / 10 s) |
+| `split-telemetry` idle (`--try`) | **69.42 MiB** WS · **27.14 MiB** Private · **0.000%** of 1 core (`0.0000s` / 10 s) |
+| Installed live (`main` + `--watch` guard) | **73.50 MiB** WS (`73.32` + `0.18`) · **28.13 MiB** Private · `crash.txt=False` |
+| 120 Hz DWM `FrameId` p95 during 8 s pointer sweep (`v0.2.0`) | **8.74 ms** (0 intervals > 12.5 ms) |
 
 *Note: one initial post-build `default` cold launch transiently reached `100.04 MiB` WS (`52.57 MiB` Private) before settling to `79.97–80.80 MiB` on subsequent runs; Studio open/close stress tests peaked at `104.75–107.00 MiB` while open and returned to `90.25 MiB` closed (`41` GDI objects flat).*
 
@@ -124,7 +141,7 @@ cd Tusky
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked
-cargo test --workspace --locked          # 155 passing tests
+cargo test --workspace --locked          # 160 passing tests
 cargo build -p smooth-shell --release --locked
 ```
 
@@ -136,7 +153,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for screenshot rendering and release conv
 - Optional integrations (Open-Meteo weather, GitHub contributions, `.ics` calendars, custom AI-limit endpoints) only connect when configured and enabled.
 
 ## Known Limitations
-- **Adaptive Themes:** Only existing Windows light/dark theme sync and album-cover tinting are implemented; per-monitor and scheduled dynamic palettes are **not** included in `v0.2.0`.
+- **Adaptive Themes:** Only existing Windows light/dark theme sync and album-cover tinting are implemented; per-monitor and scheduled dynamic palettes are **not** included in `v0.2.x`.
 - Virtual desktops and `Win+Tab` stay with Windows.
 - Night light and casting tiles open Windows’ built-in settings pages.
 - Global hotkeys cannot intercept elevated (administrator) windows.

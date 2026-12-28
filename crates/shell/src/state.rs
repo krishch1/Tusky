@@ -357,6 +357,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Charging,
     Toast,
     Shot,
     Code,
@@ -416,6 +417,8 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub charging_until: Option<Instant>,
+    pub pill_expanded: bool,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -502,6 +505,8 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            charging_until: None,
+            pill_expanded: false,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -590,12 +595,21 @@ impl State {
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
     }
+    pub fn island_media_expanded(&self) -> bool {
+        self.cfg.bar.island.enabled && self.cfg.bar.island.media && self.pill_expanded && self.pill() == Pill::Media
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let isl = &self.cfg.bar.island;
+        let on = isl.enabled;
+        let vol = self.volume_until.filter(|t| *t > now && (!on || isl.volume));
+        let chg = self.charging_until.filter(|t| *t > now && on && isl.charging && self.battery.is_some());
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && (!on || isl.notifications));
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
-        if self.volume_until.is_some_and(|t| t > now) {
+        if vol.is_some() && vol >= chg {
             Pill::Volume
+        } else if chg.is_some() {
+            Pill::Charging
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -603,15 +617,15 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.timer.is_some() {
+        } else if self.timer.is_some() && (!on || isl.timer) {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.track.as_ref().is_some_and(|t| t.playing) && (!on || isl.media) {
             Pill::Media
         } else if let Some(i) = self.next_event() {
             Pill::Next(i)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if self.track.is_some() && (!on || isl.media) {
             Pill::Media
         } else {
             Pill::Idle
@@ -670,5 +684,32 @@ mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+    #[test]
+    fn tusky_island_pill_priority_and_visibility_flags() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let mut st = State::new(Config::default(), look);
+        assert_eq!(st.pill(), Pill::Idle);
+        let now = Instant::now();
+        st.battery = Some(os::power::Battery { percent: 80, charging: true, plugged: true, saver: false, minutes: None });
+        st.charging_until = Some(now + Duration::from_secs(3));
+        assert_eq!(st.pill(), Pill::Charging);
+
+        // Newer transient volume beats charging; disabling volume falls back to charging.
+        st.volume_until = Some(now + Duration::from_secs(5));
+        assert_eq!(st.pill(), Pill::Volume);
+        st.cfg.bar.island.volume = false;
+        assert_eq!(st.pill(), Pill::Charging);
+        st.cfg.bar.island.charging = false;
+        assert_eq!(st.pill(), Pill::Idle);
+
+        // Timer & media respect visibility flags; disabling Tusky Island restores original pill behavior.
+        st.timer = Some(Timer { total: 60, ends: now + Duration::from_secs(60), paused: None, focus: true });
+        assert_eq!(st.pill(), Pill::Timer);
+        st.cfg.bar.island.timer = false;
+        assert_eq!(st.pill(), Pill::Idle);
+        st.cfg.bar.island.enabled = false;
+        assert_eq!(st.pill(), Pill::Volume);
+        assert!(!st.island_media_expanded());
     }
 }

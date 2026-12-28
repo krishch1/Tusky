@@ -1,5 +1,5 @@
 //! Portable Studio settings. App lists, credentials and Windows integration stay in Config.
-use crate::config::{Config, Edge, Hide, Island, Look, Size, Zone};
+use crate::config::{Config, Edge, Hide, Island, Look, Size, TuskyIsland, Zone};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
@@ -15,17 +15,20 @@ macro_rules! dock_appearance {
         pub struct Appearance {
             size: Size,
             look: Look,
+            #[serde(default)]
+            island: TuskyIsland,
             $($name: $ty,)+
         }
 
         impl Appearance {
             pub fn capture(c: &Config) -> Self {
-                Self { size: c.general.size, look: c.look.clone(), $($name: c.bar.$name.to_owned(),)+ }
+                Self { size: c.general.size, look: c.look.clone(), island: c.bar.island.clone(), $($name: c.bar.$name.to_owned(),)+ }
             }
 
             pub fn apply(self, c: &mut Config) {
                 c.general.size = self.size;
                 c.look = self.look;
+                c.bar.island = self.island;
                 $(c.bar.$name = self.$name;)+
             }
         }
@@ -147,6 +150,13 @@ mod tests {
         bad["appearance"]["look"]["unsafe_key"] = false.into();
         crate::store::save(&path, &bad).unwrap();
         assert!(Profile::read(&path).is_err());
+
+        // Older profiles without `island` still deserialize cleanly with default Tusky Island settings.
+        let mut legacy = serde_json::to_value(&p).unwrap();
+        legacy["appearance"].as_object_mut().unwrap().remove("island");
+        crate::store::save(&path, &legacy).unwrap();
+        let read_legacy = Profile::read(&path).unwrap();
+        assert!(read_legacy.appearance.island.enabled);
         std::fs::remove_file(path).unwrap();
     }
 }

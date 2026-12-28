@@ -161,17 +161,31 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
-                if mode != "music" {
+                if !matches!(mode, "music" | "music-open") {
                     st.track = None;
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
+                    "music-open" => st.pill_expanded = true,
+                    "charging" => {
+                        st.battery = Some(os::power::Battery { percent: 84, charging: true, plugged: true, saver: false, minutes: Some(42) });
+                        st.charging_until = Some(soon);
+                    }
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                    "idle" => {
+                        st.events.clear();
+                        st.agents = None;
+                    }
+                    "classic" => {
+                        st.events.clear();
+                        st.agents = None;
+                        st.cfg.bar.island.enabled = false;
+                    }
                     _ => {}
                 }
                 st.cfg.alerts.agents = Agents::All;

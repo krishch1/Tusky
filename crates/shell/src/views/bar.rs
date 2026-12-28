@@ -61,6 +61,7 @@ fn pill_height(st: &State) -> f32 {
     let p = crate::layout::metrics(st).pill_h;
     match st.pill() {
         Pill::Toast => 62.0f32.max(p + 6.0),
+        Pill::Media if st.island_media_expanded() => 72.0f32.max(p + 24.0),
         _ => p,
     }
 }
@@ -130,6 +131,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
+            Pill::Charging => (tr("Power").into(), Act::Toggle(What::Quick(Quick::Power))),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
@@ -592,6 +594,36 @@ fn pill(f: &mut Flow, st: &State) {
     let base_h = smooth_core::layout::BASE_BAR_H + smooth_core::layout::PILL_EXTRA_H;
     let top = ((f.h - base_h) / 2.0).max(0.0);
     match st.pill() {
+        Pill::Idle if st.cfg.bar.island.enabled => {
+            let isl = &st.cfg.bar.island;
+            let dot = if !st.in_use.microphone.is_empty() || !st.in_use.camera.is_empty() {
+                c.warn
+            } else if st.battery.is_some_and(|b| b.plugged || b.charging) {
+                c.good
+            } else if st.battery.is_some_and(|b| b.percent <= 20) {
+                c.bad
+            } else {
+                c.accent
+            };
+            f.gap(16.0);
+            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, dot));
+            if isl.clock {
+                f.gap(8.0);
+                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+            } else {
+                f.gap(8.0);
+                f.text(smooth_core::APP, 13.0, 600, c.text);
+            }
+            if st.sound.muted {
+                f.gap(7.0);
+                f.icon(g::MUTE, 13.0, c.dim);
+            }
+            if let Some(b) = st.battery.as_ref().filter(|b| b.plugged || b.percent <= 20) {
+                f.gap(7.0);
+                f.icon(battery_glyph(b), 14.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.good });
+            }
+            f.gap(16.0);
+        }
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
@@ -624,6 +656,56 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(doing(a.phase), rect(r.x, top + 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
             });
             f.gap(18.0);
+        }
+        Pill::Media if st.island_media_expanded() => {
+            let Some(t) = &st.track else { return };
+            let mc = music_color(st);
+            let h = f.h;
+            let top_y = ((h - 72.0) / 2.0).max(0.0);
+            f.gap(13.0);
+            f.add(46.0, |ui, r| {
+                let r = r.center(46.0, 46.0);
+                match &st.cover {
+                    Some(k) => ui.p.image(&k.1, r, 11.0, 1.0),
+                    None => ui.picture(&IconRef::App(t.app.clone()), r),
+                }
+                ui.p.stroke(r, 11.0, 1.0, c.line);
+            });
+            f.gap(12.0);
+            let body_w = 234.0;
+            f.add(body_w, |ui, r| {
+                let wave_w = 24.0;
+                let text_w = r.w - wave_w - 8.0;
+                let title_r = rect(r.x, top_y + 11.0, text_w, 19.0);
+                let style = Ui::style(13.5, 600, c.text, Align::Left);
+                if ui.p.measure(&t.title, 13.5, 600) > text_w && st.cfg.look.marquee && st.look.animations {
+                    ui.out.marquee = Some((title_r, t.title.clone(), style));
+                } else {
+                    ui.p.text(&t.title, title_r, style);
+                }
+                if !t.artist.is_empty() {
+                    ui.text(&t.artist, rect(r.x, top_y + 28.0, text_w, 16.0), 11.5, 400, c.dim);
+                }
+                ui.out.wave = Some((rect(r.right() - wave_w, top_y + 16.0, wave_w, 18.0), mc));
+
+                let ctrl_w = 88.0;
+                let bar_w = r.w - ctrl_w - 10.0;
+                let progress = if t.duration > 0.0 { (t.now() / t.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                let bar = rect(r.x, top_y + 53.0, bar_w, 3.0);
+                ui.p.fill(bar, 1.5, c.track);
+                if progress > 0.0 {
+                    ui.p.fill(rect(bar.x, bar.y, (bar.w * progress).max(3.0), bar.h), 1.5, mc);
+                }
+                let mut cx = r.right() - ctrl_w;
+                let cy = top_y + 41.0;
+                ui.icon_button(rect(cx, cy, 26.0, 26.0), g::PREV, tr("Previous"), Act::Media(smooth_platform::media::Cmd::Prev));
+                cx += 29.0;
+                let (gl, lbl) = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+                ui.icon_button(rect(cx, cy - 1.0, 28.0, 28.0), gl, lbl, Act::Media(smooth_platform::media::Cmd::Toggle));
+                cx += 31.0;
+                ui.icon_button(rect(cx, cy, 26.0, 26.0), g::NEXT, tr("Next"), Act::Media(smooth_platform::media::Cmd::Next));
+            });
+            f.gap(13.0);
         }
         Pill::Media => {
             let Some(t) = &st.track else { return };
@@ -684,6 +766,12 @@ fn pill(f: &mut Flow, st: &State) {
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
             });
+            if st.cfg.bar.island.enabled {
+                f.gap(2.0);
+                f.add(28.0, |ui, r| {
+                    ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("End"), Act::TimerStop);
+                });
+            }
             f.gap(8.0);
         }
         Pill::Toast => {
@@ -741,6 +829,38 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(10.0);
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
+        }
+        Pill::Charging => {
+            let Some(b) = &st.battery else { return };
+            let good = b.plugged || b.charging;
+            let col = if good {
+                c.good
+            } else if b.percent <= 20 {
+                c.bad
+            } else {
+                c.dim
+            };
+            let label = if b.charging {
+                tr("Charging")
+            } else if b.plugged {
+                tr("Plugged in")
+            } else {
+                tr("On battery")
+            };
+            f.gap(16.0);
+            f.icon(battery_glyph(b), 17.0, col);
+            f.gap(9.0);
+            f.text(label, 12.5, 600, c.text);
+            f.gap(10.0);
+            f.add(72.0, |ui, r| {
+                let b_r = rect(r.x, r.cy() - 3.0, r.w, 6.0);
+                let fill = (b.percent as f32 / 100.0).clamp(0.0, 1.0);
+                ui.p.fill(b_r, 3.0, c.track);
+                ui.p.fill(rect(b_r.x, b_r.y, (b_r.w * fill).max(if fill > 0.0 { 6.0 } else { 0.0 }), b_r.h), 3.0, col);
+            });
+            f.gap(10.0);
+            f.sized(&format!("{}%", b.percent), "100%", 13.0, 600, c.text);
+            f.gap(16.0);
         }
         Pill::Volume => {
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };
@@ -850,5 +970,56 @@ mod tests {
         assert_eq!(pill_h, m.pill_h);
         let (slot_def, icon_def) = app_item_rects(rect(5.0, 0.0, 42.0, 40.0), 26.0, 42.0);
         assert_eq!((slot_def.w, slot_def.h, icon_def.w, icon_def.h), (38.0, 34.0, 26.0, 26.0));
+    }
+
+    #[test]
+    fn tusky_island_sizes_and_interactive_media_and_timer_spots() {
+        let sh = Gfx::fonts().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let mut st = State::new(Config::default(), look);
+        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let m = crate::layout::metrics(&st);
+
+        // Idle Tusky Island is more compact than original greeting pill.
+        let (iw_on, ih_on) = size(&st, &sh, ctx, Island::Pill);
+        st.cfg.bar.island.enabled = false;
+        let (iw_off, _) = size(&st, &sh, ctx, Island::Pill);
+        assert!(iw_on < iw_off && ih_on == m.pill_h);
+        st.cfg.bar.island.enabled = true;
+
+        // Expanded music pill grows smoothly above compact height and exposes media control spots.
+        st.track = Some(smooth_platform::media::Track {
+            app: "Spotify".into(),
+            title: "Midnight City".into(),
+            artist: "M83".into(),
+            cover: None,
+            playing: true,
+            position: 42.0,
+            duration: 240.0,
+            at: Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            sources: 1,
+        });
+        let (mw_c, mh_c) = size(&st, &sh, ctx, Island::Pill);
+        st.pill_expanded = true;
+        let (mw_e, mh_e) = size(&st, &sh, ctx, Island::Pill);
+        assert!(mw_e > mw_c && mh_e > mh_c && mh_e >= 72.0);
+
+        // Charging capsule renders cleanly without panicking and fits standard bar height.
+        st.battery = Some(smooth_platform::power::Battery { percent: 84, charging: true, plugged: true, saver: false, minutes: Some(30) });
+        st.charging_until = Some(Instant::now() + Duration::from_secs(3));
+        assert_eq!(st.pill(), Pill::Charging);
+        let (cw, ch) = size(&st, &sh, ctx, Island::Pill);
+        assert!(cw > 120.0 && ch == m.pill_h);
+
+        // Timer exposes pause and stop when Tusky Island is on, pause only when off.
+        st.charging_until = None;
+        st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(900), paused: None, focus: true });
+        let (tw_on, _) = size(&st, &sh, ctx, Island::Pill);
+        st.cfg.bar.island.enabled = false;
+        let (tw_off, _) = size(&st, &sh, ctx, Island::Pill);
+        assert!(tw_on > tw_off);
     }
 }

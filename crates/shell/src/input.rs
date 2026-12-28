@@ -227,6 +227,11 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        let over_pill = matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && self.st.cfg.bar.island.enabled && self.st.cfg.bar.island.media && self.st.pill() == Pill::Media;
+        if self.st.pill_expanded != over_pill {
+            self.st.pill_expanded = over_pill;
+            self.dirty |= topic::PILL;
+        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {

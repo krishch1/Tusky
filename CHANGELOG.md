@@ -2,6 +2,27 @@
 
 The section matching each tag becomes the GitHub release notes and what Tusky shows before updating, written in plain language.
 
+## 0.2.2
+
+Adds **Tusky Island**, a lightweight Dynamic Island-inspired replacement for the pill in the `Tusky Default` preset, while preserving the classic pill as an option and leaving all other presets unchanged.
+
+### New
+
+- **Tusky Island (`Tusky Default`):** Compact idle capsule with live status dot and tabular clock (plus mute, charging, and low-battery glyphs).
+- **Dynamic music card:** Hover-expandable `318 × 72` media capsule with rounded album artwork, marquee track title, artist, compositor-driven `Wave` visualizer, hairline progress bar, and `Previous` / `Play` / `Pause` / `Next` controls.
+- **Transient & timer states:** Temporary volume (`1.8s`) and charging (`3s`) indicators reacting to system changes, plus a focus timer countdown with `Pause`/`Resume` and `Stop` controls.
+- **Studio controls:** Toggle Tusky Island on/off and configure individual activity visibility (`Idle clock`, `Music and controls`, `Volume indicator`, `Charging indicator`, `Focus timer`, `Notifications`) under *Studio → Layout*.
+- **Compatibility:** Legacy `config.toml` and `.tusky-profile` files continue to load cleanly; the other 9 built-in presets retain the original pill.
+
+### Better
+
+- Reuses existing `Glass` spring morphing into the Home panel and respects Windows’ reduced-motion setting with zero new dependencies, background services, or idle loops.
+- Adds Polish localization for all new Tusky Island labels and states.
+
+### Credits
+
+- Based on [Smooth](https://github.com/fursonek/smooth) (`0.4.1`), licensed under GPL-3.0-only.
+
 ## 0.2.1
 
 Security and reliability hardening release following a workspace-wide code audit.

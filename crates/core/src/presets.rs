@@ -14,6 +14,7 @@ pub struct Preset {
     pub edge_margin: f32,
     pub magnify: bool,
     pub split_status: bool,
+    pub island: bool,
     pub order: &'static [Island],
     pub zones: &'static [(Island, Zone)],
     pub theme: Theme,
@@ -40,6 +41,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: DEFAULT_EDGE_MARGIN,
         magnify: true,
         split_status: false,
+        island: true,
         order: &[Disk, Memory, Cpu, Status, Pill, Apps, Ai],
         zones: &[],
         theme: Theme::Auto,
@@ -61,6 +63,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 14.0,
         magnify: true,
         split_status: true,
+        island: false,
         order: &[Pill, Apps, Weather, Connection, Volume, Battery, Clock],
         zones: &[(Pill, Left), (Weather, Right), (Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
         theme: Theme::Auto,
@@ -82,6 +85,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 4.0,
         magnify: false,
         split_status: true,
+        island: false,
         order: &[Apps, Pill, Clock, Weather, Connection, Volume, Battery],
         zones: &[(Apps, Left), (Pill, Left), (Weather, Right), (Connection, Right), (Volume, Right), (Battery, Right)],
         theme: Theme::Auto,
@@ -103,6 +107,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 0.0,
         magnify: false,
         split_status: true,
+        island: false,
         order: &[Apps, Pill, Weather, Connection, Volume, Battery, Clock],
         zones: &[(Apps, Left), (Weather, Right), (Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
         theme: Theme::Auto,
@@ -124,6 +129,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 10.0,
         magnify: true,
         split_status: true,
+        island: false,
         order: &[Cpu, Memory, Pill, Apps, Connection, Volume, Battery, Clock],
         zones: &[(Cpu, Left), (Memory, Left), (Connection, Right), (Volume, Right), (Battery, Right), (Clock, Right)],
         theme: Theme::Dark,
@@ -145,6 +151,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 6.0,
         magnify: false,
         split_status: true,
+        island: false,
         order: &[Apps, Ai, Pill, Cpu, Memory, Disk, Network, Connection, Volume, Clock],
         zones: &[(Apps, Left), (Ai, Left), (Cpu, Right), (Memory, Right), (Disk, Right), (Network, Right), (Connection, Right), (Volume, Right), (Clock, Right)],
         theme: Theme::Dark,
@@ -166,6 +173,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 8.0,
         magnify: false,
         split_status: true,
+        island: false,
         order: &[Pill, Apps, Battery, Clock],
         zones: &[(Pill, Left), (Battery, Right), (Clock, Right)],
         theme: Theme::Dark,
@@ -187,6 +195,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 8.0,
         magnify: false,
         split_status: true,
+        island: false,
         order: &[Apps, Weather, Clock, Connection, Volume, Battery, Pill],
         zones: &[(Apps, Left), (Connection, Right), (Volume, Right), (Battery, Right), (Pill, Right)],
         theme: Theme::Light,
@@ -208,6 +217,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 12.0,
         magnify: true,
         split_status: true,
+        island: false,
         order: &[Cpu, Network, Ai, Pill, Apps, Connection, Volume, Clock],
         zones: &[(Cpu, Left), (Network, Left), (Ai, Left), (Connection, Right), (Volume, Right), (Clock, Right)],
         theme: Theme::Dark,
@@ -229,6 +239,7 @@ pub const ALL: &[Preset] = &[
         edge_margin: 14.0,
         magnify: true,
         split_status: true,
+        island: false,
         order: &[Pill, Apps, Battery, Connection, Clock],
         zones: &[(Battery, Right), (Connection, Right), (Clock, Right)],
         theme: Theme::Dark,
@@ -250,6 +261,7 @@ impl Preset {
         cfg.bar.edge_margin = self.edge_margin;
         cfg.bar.magnify = self.magnify;
         cfg.bar.split_status = self.split_status;
+        cfg.bar.island.enabled = self.island;
         cfg.bar.order = self.order.to_vec();
         cfg.bar.zones = self.zones.iter().copied().filter(|(_, z)| *z != Zone::Center).collect();
         cfg.look.theme = self.theme;
@@ -271,6 +283,7 @@ impl Preset {
             && b.edge_margin == self.edge_margin
             && b.magnify == self.magnify
             && b.split_status == self.split_status
+            && b.island.enabled == self.island
             && b.order.as_slice() == self.order
             && b.zones.len() == self.zones.len()
             && self.zones.iter().all(|(i, z)| b.zone(*i) == *z)

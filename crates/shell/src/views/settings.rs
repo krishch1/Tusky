@@ -452,6 +452,16 @@ fn rows(l: &mut List, p: Page) {
             } else {
                 zone_pick(l, cfg, Island::Status);
             }
+            l.section(tr("Tusky Island"));
+            l.toggle(tr("Tusky Island"), tr("Dynamic capsule for clock, media, alerts and timer"), cfg.bar.island.enabled, |c| c.bar.island.enabled ^= true);
+            if cfg.bar.island.enabled {
+                l.toggle(tr("Idle clock"), "", cfg.bar.island.clock, |c| c.bar.island.clock ^= true);
+                l.toggle(tr("Music and controls"), "", cfg.bar.island.media, |c| c.bar.island.media ^= true);
+                l.toggle(tr("Volume indicator"), "", cfg.bar.island.volume, |c| c.bar.island.volume ^= true);
+                l.toggle(tr("Charging indicator"), "", cfg.bar.island.charging, |c| c.bar.island.charging ^= true);
+                l.toggle(tr("Focus timer"), "", cfg.bar.island.timer, |c| c.bar.island.timer ^= true);
+                l.toggle(tr("Notifications"), "", cfg.bar.island.notifications, |c| c.bar.island.notifications ^= true);
+            }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && !i.is_split_status()) {

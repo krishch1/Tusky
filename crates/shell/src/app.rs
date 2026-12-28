@@ -464,12 +464,12 @@ impl App {
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if (home || self.st.island_media_expanded()) && playing {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.charging_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -513,6 +513,12 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
+                if self.st.volume_until.is_some_and(|t| t <= now) {
+                    self.st.volume_until = None;
+                }
+                if self.st.charging_until.is_some_and(|t| t <= now) {
+                    self.st.charging_until = None;
+                }
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
                 }
@@ -819,6 +825,9 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                if t.is_none() {
+                    st.pill_expanded = false;
+                }
                 st.track = t;
                 self.dirty |= topic::MEDIA;
             }
@@ -832,7 +841,16 @@ impl App {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
                 if !mine && st.sound != s {
+                    let show_vol = st.cfg.bar.island.enabled
+                        && st.cfg.bar.island.volume
+                        && !st.sound.device.is_empty()
+                        && st.sound.device == s.device
+                        && ((st.sound.volume - s.volume).abs() > 0.005 || st.sound.muted != s.muted);
                     st.sound = s;
+                    if show_vol {
+                        st.volume_until = Some(Instant::now() + Duration::from_millis(1800));
+                        self.dirty |= topic::PILL;
+                    }
                     self.dirty |= topic::SOUND;
                 }
             }
@@ -1336,11 +1354,16 @@ impl App {
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
+        let isl = &st.cfg.bar.island;
+        let on = isl.enabled;
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        let vol = (!on || isl.volume) && st.volume_until.is_some_and(|t| t > now);
+        let chg = on && isl.charging && st.charging_until.is_some_and(|t| t > now);
+        let toast = (!on || isl.notifications) && st.toast.as_ref().is_some_and(|t| t.until > now);
+        vol || !full && (chg || shot || toast || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1367,7 +1390,15 @@ impl App {
     fn power(&mut self) {
         let b = power::battery();
         if b != self.st.battery {
+            let changed = match (&self.st.battery, &b) {
+                (Some(old), Some(new)) => old.plugged != new.plugged || (!old.charging && new.charging),
+                _ => false,
+            };
             self.st.battery = b;
+            if changed && self.st.cfg.bar.island.enabled && self.st.cfg.bar.island.charging {
+                self.st.charging_until = Some(Instant::now() + Duration::from_secs(3));
+                self.dirty |= topic::PILL;
+            }
             self.dirty |= topic::POWER;
         }
     }

@@ -204,6 +204,24 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TuskyIsland {
+    pub enabled: bool,
+    pub clock: bool,
+    pub media: bool,
+    pub volume: bool,
+    pub charging: bool,
+    pub timer: bool,
+    pub notifications: bool,
+}
+
+impl Default for TuskyIsland {
+    fn default() -> Self {
+        Self { enabled: true, clock: true, media: true, volume: true, charging: true, timer: true, notifications: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -227,6 +245,8 @@ pub struct Bar {
     pub edge_margin: f32,
     /// Show Weather, Internet, Volume, Battery, and Clock as separate bar modules.
     pub split_status: bool,
+    /// Dynamic Island-style pill mode and per-activity visibility.
+    pub island: TuskyIsland,
     /// Zone overrides (`left` / `right`) per island; missing defaults to `center`.
     pub zones: BTreeMap<Island, Zone>,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -445,6 +465,7 @@ impl Default for Bar {
             island_gap: crate::layout::DEFAULT_ISLAND_GAP,
             edge_margin: crate::layout::DEFAULT_EDGE_MARGIN,
             split_status: false,
+            island: TuskyIsland::default(),
             zones: BTreeMap::new(),
             pins: None,
             hidden_apps: vec![],
@@ -746,5 +767,14 @@ mod tests {
         assert_eq!(custom.look.motion_preset, MotionPreset::Elastic);
         assert_eq!((custom.look.motion_stiffness, custom.look.motion_damping, custom.look.motion_speed), (2.0, 0.4, 1.0));
         assert_eq!(Config::parse(&toml::to_string_pretty(&custom).unwrap()), custom);
+    }
+    #[test]
+    fn tusky_island_defaults_on_and_preserves_partial_toml() {
+        let def = Config::default();
+        assert!(def.bar.island.enabled && def.bar.island.clock && def.bar.island.media && def.bar.island.volume && def.bar.island.charging && def.bar.island.timer && def.bar.island.notifications);
+        let partial = Config::parse("[bar.island]\nenabled = false\ncharging = false\n");
+        assert!(!partial.bar.island.enabled && !partial.bar.island.charging);
+        assert!(partial.bar.island.clock && partial.bar.island.media && partial.bar.island.volume && partial.bar.island.timer && partial.bar.island.notifications);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&partial).unwrap()), partial);
     }
 }
